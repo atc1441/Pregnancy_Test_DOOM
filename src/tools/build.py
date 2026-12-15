@@ -57,6 +57,14 @@ ARCH = [
     "-ffreestanding", "-fno-builtin", "-fno-common", "-fwrapv", "-fsigned-char",
     "-ffunction-sections", "-fdata-sections", "-std=gnu11",
 ]
+# GCC 14 turned these four from warnings into errors, and -w does not silence
+# an error -- that is how a build that is green on GCC 10 dies on GCC 14. They
+# are checked in a pass of their own below, because -w (which the engine files
+# need) suppresses them here whatever the order of the options.
+STRICT = [
+    "-Werror=implicit-function-declaration", "-Werror=implicit-int",
+    "-Werror=int-conversion", "-Werror=incompatible-pointer-types",
+]
 DEFS = [
     "-DDMC_FW", "-DDMC_HASHORDER", "-DDMC_SINE_L1", "-DOVL_RESIDENT", "-DRC_SETS=32",
 ]
@@ -110,10 +118,32 @@ def sources():
     return out
 
 
+def check(srcs):
+    """Parse every file with the four diagnostics that are fatal from GCC 14 on.
+
+    This runs without -w, so the promotion to an error actually takes effect;
+    every other warning the old engine code produces is thrown away. It is
+    -fsyntax-only, so it costs a parse and no code generation."""
+    bad = 0
+    for src in srcs:
+        cmd = [CC] + ARCH + DEFS + INC + STRICT + ["-fsyntax-only", src]
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        if p.returncode:
+            bad += 1
+            for line in (p.stderr or "").splitlines():
+                if "error:" in line:
+                    print(line)
+    if bad:
+        print("%d file(s) a newer compiler would refuse" % bad)
+    return bad
+
+
 def main():
     obj = os.path.join(OUT, "obj")
     os.makedirs(obj, exist_ok=True)
     objs = []
+    if check(sources()):
+        return 1
     for src in sources():
         base = os.path.relpath(src, PROJ).replace(":", "").replace("\\", "_").replace("/", "_")
         dest = os.path.join(obj, base + ".o")
@@ -133,7 +163,9 @@ def main():
             # gets the bytes. Together that is most of the time in a view.
             "r_data.c", "fetch.c", "nor.c",
         )) else ["-O2"]
-        cmd = [CC] + ARCH + opt + DEFS + INC + warn + extra + ["-c", src, "-o", dest]
+        # STRICT after warn on purpose: the engine files are compiled with -w,
+        # and -w would suppress the warnings again if it came last.
+        cmd = [CC] + ARCH + opt + DEFS + INC + warn + STRICT + extra + ["-c", src, "-o", dest]
         print(os.path.basename(src))
         subprocess.check_call(cmd)
         if src.endswith("r_segs.c"):

@@ -24,7 +24,7 @@ datasheet and the device disagree, what stands here is what the device does.
 
 ```
 0x08000000  bootloader, 12 KiB     pages 0..5, the device's own. Never written from here
-0x08003000  our image              188.8 KiB, ends at 0x08032364
+0x08003000  our image              189 KiB with GCC 10.3, 192 KiB with GCC 14
 0x08032800  block cache            whole 2 KiB pages, grown as the game runs
 0x0807E800  board page             touch calibration, language, sensor, brightness, sleep
 0x0807F000  game page              volume, key setup

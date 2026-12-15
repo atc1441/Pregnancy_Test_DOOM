@@ -64,6 +64,7 @@
 
 #include "fe.h"
 #include "lcd.h"
+#include "platform.h"   // plat_cycles() for the profile counters
 #include "r_strip.h"
 
 //

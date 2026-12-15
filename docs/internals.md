@@ -82,7 +82,8 @@ Core RAM is full to **4 bytes**. Anything new in BSS has to pay for itself by ta
 something else out. The linker script asserts the frame, cache, arena and stack bounds,
 so a change that does not fit fails the link instead of the device.
 
-Flash: see [hardware.md](hardware.md#flash-map). The image ends at 0x08032364 and
+Flash: see [hardware.md](hardware.md#flash-map). The image ends just past 0x08032000
+(where exactly depends on the compiler) and
 everything from the next page boundary to 0x0807E800 is the block cache.
 
 ## Settings
