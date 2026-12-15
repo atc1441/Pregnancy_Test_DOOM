@@ -1,8 +1,8 @@
 # Builds the firmware on every push and publishes it as a release.
 #
 # A pushed tag v* becomes a release of that name. Any other push becomes a
-# pre-release named v<VERSION>.<run number>, so the latest build of a branch is
-# always downloadable without cluttering the stable tags.
+# release named v<VERSION>.<run number>, so the newest build is always the
+# latest release and downloadable from the front page.
 name: build and release
 
 on:
@@ -60,11 +60,9 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             echo "tag=${GITHUB_REF_NAME}"   >> "$GITHUB_OUTPUT"
             echo "name=${GITHUB_REF_NAME}"  >> "$GITHUB_OUTPUT"
-            echo "pre=false"                >> "$GITHUB_OUTPUT"
           else
-            echo "tag=v${base}.${GITHUB_RUN_NUMBER}"                       >> "$GITHUB_OUTPUT"
-            echo "name=v${base}.${GITHUB_RUN_NUMBER} (${GITHUB_REF_NAME})" >> "$GITHUB_OUTPUT"
-            echo "pre=true"                                                >> "$GITHUB_OUTPUT"
+            echo "tag=v${base}.${GITHUB_RUN_NUMBER}"  >> "$GITHUB_OUTPUT"
+            echo "name=v${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Collect the release files
@@ -106,7 +104,8 @@ jobs:
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: ${{ steps.ver.outputs.name }}
-          prerelease: ${{ steps.ver.outputs.pre }}
+          prerelease: false
+          make_latest: true
           files: |
             dist/doom.bin
             dist/doom.hex
