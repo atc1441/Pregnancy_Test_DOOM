@@ -66,8 +66,6 @@ English; every string exists in both.
 | Frame rate at 80 columns | 20.1 FPS |
 | Frame rate at 40 columns | 29.7 FPS |
 | Power-on to start screen | 300..400 ms |
-| Image | 189 KiB at 0x08003000, with GCC 10.3. GCC 14 makes it 192 |
-| Free core RAM | 4 bytes |
 | Current at 3.0 V, backlight 100 / 50 / 10 % | 239 / 133 / 47 mA |
 | Standby | 3 uA |
 

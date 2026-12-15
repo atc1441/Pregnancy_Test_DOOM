@@ -24,8 +24,8 @@ half of that is waiting on flash, so the data path is what the frame rate depend
 
 | Where | Size | Cost of a hit |
 |---|---|---|
-| RAM slots | 2 x 2048 B | a `memcpy` |
-| Internal flash cache | whole 2 KiB pages above the image, up to 56 of them | a `memcpy` |
+| RAM slots | two blocks | a `memcpy` |
+| Internal flash cache | whole flash pages above the image | a `memcpy` |
 | Dataflash, stored raw | 365 of 1526 blocks | one SPI read, 0.6 ms |
 | Dataflash, compressed | the rest | SPI plus about 2.2 ms to inflate |
 
@@ -66,29 +66,22 @@ and their function pointers live, and the crash it causes lands far from its cau
 
 ## Memory
 
-RAM, 48 KiB, from `src/board/stm32f103.ld`:
+The 48 KiB of RAM are divided in `src/board/stm32f103.ld`: the stack at the bottom, then
+the core with BSS, data, the two decode slots and `.ramfunc`, and the rest from
+`FRAME_BASE` up to the end of RAM. That rest is split at run time per map and skill group
+into the view buffer, the record cache and the arena.
 
-```
-0x20000000  stack          4 KiB
-0x20001000  core           18 KiB   BSS, data, the two decode slots, .ramfunc
-0x20005800  frame base     26 KiB   split at run time per map and skill:
-                                      view buffer   8.2 .. 14.9 KiB
-                                      record cache  2.3 ..  6.3 KiB
-                                      arena         3.8 KiB at least
-0x2000C000  end
-```
+There is nothing spare in the core. Anything new in BSS has to pay for itself by taking
+something else out, and the linker script asserts the frame, cache, arena and stack
+bounds, so a change that does not fit fails the link instead of the device.
+`src/tools/memmap.py` prints what a built image actually uses.
 
-Core RAM is full to **4 bytes**. Anything new in BSS has to pay for itself by taking
-something else out. The linker script asserts the frame, cache, arena and stack bounds,
-so a change that does not fit fails the link instead of the device.
-
-Flash: see [hardware.md](hardware.md#flash-map). The image ends just past 0x08032000
-(where exactly depends on the compiler) and
-everything from the next page boundary to 0x0807E800 is the block cache.
+Flash: see [hardware.md](hardware.md#flash-map). Everything from the page boundary above
+the image to the board page is the block cache.
 
 ## Settings
 
-Two 2 KiB pages, because a page has to be erased whole and two sets of settings on one
+Two flash pages, because a page has to be erased whole and two sets of settings on one
 page would wipe each other out:
 
 - **board page** (0x0807E800): touch calibration, language, brightness, sleep timeout,
@@ -113,8 +106,8 @@ Most of that is deliberate: the start screen is held for 400 ms so it does not f
 ## The game data pack
 
 `DOOM.DAT` is built from the shareware IWAD by a converter that is not part of this
-repository; the pack it produces is. It is 2003760 bytes with a `DMCDOOM` header, a
-section table at byte 256 and a map table at byte 1792. Each map carries up to three
+repository; the pack it produces is. It carries a `DMCDOOM` header, a section table at
+byte 256 and a map table at byte 1792. Each map carries up to three
 *plans*: precomputed budgets for the view buffer, record cache, flat slots and arena,
 chosen per skill group, so the run-time split above needs no allocator.
 
