@@ -1,0 +1,19 @@
+# Build output
+build/
+dist/
+
+# Device dumps -- these are yours, and they are big
+dumps/
+
+# A toolchain dropped into the tree for a self-contained build
+src/toolchain/
+
+# Python
+__pycache__/
+*.pyc
+
+# Misc
+*.o
+*.obj
+*.tmp
+*.log

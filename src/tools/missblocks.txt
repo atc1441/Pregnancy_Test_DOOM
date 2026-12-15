@@ -1,0 +1,114 @@
+# Blocks the device still had to decompress while playing -- the ones that
+# are neither stored raw nor found room in the internal flash cache. Each
+# costs about 2.2 ms, and they arrive in bursts: that is what makes the
+# frame rate uneven. Measured over SWD by sampling the 64-entry miss ring
+# in nor.c (`seen`) while the game runs, faster than the ring wraps, so it
+# costs no extra RAM on the device. 120 samples 200 ms apart, walking
+# forward through E1M1. The sampling tool is not part of this repository.
+# Columns: block, in how many samples it was in the ring.
+
+1165 120
+840 120
+1031 119
+1036 119
+542 119
+1116 119
+1021 119
+1026 118
+1022 118
+1152 117
+1192 117
+1030 117
+1147 117
+1117 116
+1004 116
+1005 116
+733 115
+1014 115
+1023 114
+1164 113
+1114 113
+1035 112
+1184 112
+1087 112
+1185 111
+1093 109
+970 109
+1020 109
+537 101
+769 98
+1113 95
+1039 95
+1110 94
+1046 94
+1173 93
+1119 93
+770 90
+1153 89
+968 89
+1081 88
+920 87
+1142 87
+1062 82
+1063 82
+617 80
+1145 79
+1064 76
+529 75
+1070 70
+1071 70
+528 69
+520 68
+1073 68
+1481 67
+1489 67
+1490 67
+1074 67
+543 64
+839 62
+1480 61
+1492 61
+818 61
+817 61
+1479 60
+819 60
+1454 59
+1183 59
+822 59
+828 53
+829 53
+1111 53
+1120 52
+1134 51
+1125 45
+1132 41
+1133 40
+1115 33
+765 33
+816 32
+1118 31
+1121 31
+1122 30
+849 27
+850 27
+851 27
+814 26
+815 26
+893 19
+892 10
+891 9
+1083 5
+1112 4
+
+# And Doom's own menu. It draws from entirely different lumps than the game
+# and was never measured with it: seven blocks that it decompressed again in
+# EVERY frame, all seven present in all 120 samples. 999 puts them at the
+# front of the selection: they are the worst case there is, one that never
+# stops.
+1254 999
+1255 999
+1224 999
+1228 999
+1229 999
+1230 999
+1231 999

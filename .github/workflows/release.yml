@@ -1,0 +1,139 @@
+# Builds the firmware on every push and publishes it as a release.
+#
+# A pushed tag v* becomes a release of that name. Any other push becomes a
+# pre-release named v<VERSION>.<run number>, so the latest build of a branch is
+# always downloadable without cluttering the stable tags.
+name: build and release
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Debian's arm-none-eabi-gcc 13.2 builds this tree; checked in a
+      # container before this workflow was written. The mirrors fail often
+      # enough to be worth three tries.
+      - name: Install the ARM toolchain
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update && break || { echo "apt-get update failed, retry $i"; sleep 10; }
+          done
+          sudo apt-get install -y --no-install-recommends \
+            gcc-arm-none-eabi libnewlib-arm-none-eabi
+          arm-none-eabi-gcc --version | head -1
+          python --version
+
+      - name: Build the firmware
+        run: python -I src/tools/build.py
+
+      - name: Pack the game data
+        run: python -I src/tools/mkblob.py
+
+      - name: Test the flasher against the bootloader model
+        run: |
+          python -I src/tools/uartflash_test.py
+          python -I src/tools/uartdump_test.py
+          python -I src/tools/textfit.py
+
+      - name: Show the memory map
+        run: python -I src/tools/memmap.py
+
+      - name: Work out the version
+        id: ver
+        run: |
+          base=$(tr -d ' \t\r\n' < VERSION)
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "tag=${GITHUB_REF_NAME}"   >> "$GITHUB_OUTPUT"
+            echo "name=${GITHUB_REF_NAME}"  >> "$GITHUB_OUTPUT"
+            echo "pre=false"                >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v${base}.${GITHUB_RUN_NUMBER}"                       >> "$GITHUB_OUTPUT"
+            echo "name=v${base}.${GITHUB_RUN_NUMBER} (${GITHUB_REF_NAME})" >> "$GITHUB_OUTPUT"
+            echo "pre=true"                                                >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Collect the release files
+        run: |
+          set -eu
+          ver="${{ steps.ver.outputs.tag }}"
+          out="dist/pregnancy-test-doom-${ver}"
+          mkdir -p "$out/firmware" "$out/tools" "$out/docs"
+          cp build/doom.bin build/doom.hex build/doom.elf build/doomblob.bin "$out/firmware/"
+          cp src/tools/uartflash.py src/tools/uartdump.py src/tools/bootsim.py \
+             src/tools/flash.py src/tools/loadblob.py "$out/tools/"
+          cp docs/flashing.md docs/hardware.md docs/uart-bootloader.md "$out/docs/"
+          cp README.md COPYING VERSION "$out/"
+          cat > "$out/SOURCE.txt" <<EOF
+          This build came from
+            ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}
+          commit ${GITHUB_SHA}
+            ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}
+
+          The firmware is GPL-2.0-or-later. Whoever passes a binary on has to pass
+          the source of that same build on with it; the commit above is that source.
+          EOF
+          ( cd "$out" && find . -type f ! -name SHA256SUMS -print0 \
+              | sort -z | xargs -0 sha256sum > SHA256SUMS )
+          ( cd dist && zip -qr "pregnancy-test-doom-${ver}.zip" "pregnancy-test-doom-${ver}" )
+          cp "$out/SHA256SUMS" dist/SHA256SUMS
+          cp build/doom.bin build/doom.hex build/doom.elf build/doomblob.bin dist/
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ steps.ver.outputs.tag }}
+          path: dist/
+
+      - name: Publish the release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: ${{ steps.ver.outputs.name }}
+          prerelease: ${{ steps.ver.outputs.pre }}
+          files: |
+            dist/doom.bin
+            dist/doom.hex
+            dist/doom.elf
+            dist/doomblob.bin
+            dist/SHA256SUMS
+            dist/pregnancy-test-doom-${{ steps.ver.outputs.tag }}.zip
+          body: |
+            DOOM for a digital pregnancy test (STM32F103VCT6), built from `${{ github.sha }}`.
+
+            **Read [docs/flashing.md](docs/flashing.md) first, and dump your own device before you write anything.**
+            Nothing here can give you back the firmware it shipped with.
+
+            | File | What |
+            |---|---|
+            | `doom.bin` | the image for `uartflash.py app`, linked for 0x08003000 |
+            | `doom.hex` | the same image for a J-Link (`flash.py`) |
+            | `doom.elf` | with symbols, for debugging |
+            | `doomblob.bin` | the game data for the external dataflash (`uartflash.py blob`) |
+            | `pregnancy-test-doom-*.zip` | all of the above plus the flashing tools and docs |
+
+            ```
+            python -I tools/uartdump.py  --port COM7 --out-dir dumps/mine --verify
+            python -I tools/uartflash.py --port COM7 app  firmware/doom.bin
+            python -I tools/uartflash.py --port COM7 blob firmware/doomblob.bin
+            python -I tools/uartflash.py --port COM7 go
+            ```
+
+            A flashed device is not a pregnancy test any more, and this firmware never
+            prints a test result. GPL-2.0-or-later; the source of this build is the
+            commit above.

@@ -1,0 +1,194 @@
+# Congratulations, it's DOOM
+
+A digital pregnancy test, the kind with a little screen that spells the result out for you,
+playing DOOM. Nothing was bolted on: the STM32 that used to stare at a test strip now runs
+E1M1 at 20 frames a second on the device's own 240x320 panel, with a D-pad drawn on the
+same touch glass, and fires a shotgun through a piezo that was built to beep once. Pick
+DOOM from the menu and the result window shows exactly what the thing was made to show.
+Two blue lines. Positive.
+
+The chip is an STM32F103VCT6: Cortex-M3 at 64 MHz, 512 KiB of flash, 48 KiB of RAM, and a
+1 MiB serial dataflash where the game lives. A DOOM WAD does not fit and the engine's WAD
+loader is not even built in, so the maps, textures and sprites are packed ahead of time,
+deflated block by block, and pulled off the SPI bus while you walk. The device's own bootloader is
+left exactly where it is, so the case never has to come open: firmware and game data go in
+over the two test points PA9 and PA10.
+
+```
+   +-------------------------+
+   |  CLEARBLUE        12:04 |
+   |   ___________           |
+   |  |  ||  |     [======]  |
+   |   -----------           |
+   |                         |
+   |   > DOOM                |
+   |     STICK TEST          |
+   |     OFF                 |
+   |                         |
+   |      ^        (FIRE)    |
+   |   <  +  >               |
+   |      v     [ MENU ]     |
+   +-------------------------+
+```
+
+## The firmware
+
+**DOOM.** The full engine with E1M1 and E1M5 of the shareware IWAD, 80 columns wide, about
+20 frames a second. Saved games, menus, intermission screens and the finale all work.
+Sound comes out of the device's piezo. The controls are drawn on the glass and read from
+the touch panel: a D-pad with 42 px arms, a round FIRE that also triggers USE, and a MENU
+button.
+
+**The start screen** draws the test stick with its result window, the time, and a list of
+three entries: DOOM, STICK TEST and OFF. Picking DOOM shows a positive result, two blue
+lines and a red cross. The backlight dims after 30 seconds and the device goes to standby
+after an idle time you can set.
+
+**Hold MENU** for the service screen:
+
+| Entry | What it does |
+|---|---|
+| TOUCH CALIBRATION | tap four crosses, then one check tap |
+| SET CLOCK | set the real-time clock |
+| SENSOR | measure the optical strip reader, or calibrate it on an empty head |
+| SETTINGS | sleep timeout, backlight brightness, sound, language |
+
+**STICK TEST** shows what the strip reader sees: the raw value of each channel and whether
+a line is found.
+
+**Settings** are kept in flash and survive a firmware update. Language is German or
+English; every string exists in both.
+
+## Numbers
+
+| | |
+|---|---|
+| Frame rate at 80 columns | 20.1 FPS |
+| Frame rate at 40 columns | 29.7 FPS |
+| Power-on to start screen | 300..400 ms |
+| Image | 188.8 KiB at 0x08003000 |
+| Free core RAM | 4 bytes |
+| Current at 3.0 V, backlight 100 / 50 / 10 % | 239 / 133 / 47 mA |
+| Standby | 3 uA |
+
+The game data sits in the external dataflash as a deflate image. The blocks the game reads
+most often are stored uncompressed; the rest are inflated into two RAM slots and cached in
+the unused internal flash above the firmware. `src/tools/memmap.py` prints the full layout
+of a built image.
+
+## Hardware
+
+| Part | Detail |
+|---|---|
+| MCU | STM32F103VCT6, Cortex-M3, 512 KiB flash, 48 KiB SRAM |
+| Clock | HSI/2 x PLL16 = 64 MHz. No crystal is fitted |
+| Display | Solomon SSD1289, 240x320 RGB565, FSMC bank 1 NE1, reset on PD6 |
+| Touch | four-wire resistive, ADC1 on PB0/PB1, drivers PC6/PC7 |
+| Dataflash | Atmel AT45DB081E, 1 MiB, 264-byte pages, SPI2 (PB10, PB13, PB14, PB15) |
+| Backlight | PC9, PWM from TIM8 channel 4 at 1 kHz |
+| Piezo | TIM5 channel 2 on PA1, PA2 held low |
+| Strip reader | seven LED/photodiode pairs, working point on DAC1 (PA4), read on PA6, stick presence on PA7 |
+| Test points | PA9 is the bootloader's UART TX, PA10 its RX. PA8 is unused by the bootloader |
+
+The flash size register reports 256 KiB and the part number agrees, but the chip has
+512 KiB. A word written at 0x08060000 reads back and 0x08020000 does not change with it.
+Programmers have to be told `STM32F103VE` or they refuse the upper half.
+
+More in [docs/hardware.md](docs/hardware.md).
+
+## Before you flash
+
+- **Dump your device first.** The stock firmware and the contents of the stock dataflash
+  are not in this repository. Your own dump is the only way back.
+- Flashing can brick the device. No warranty of any kind, see [`COPYING`](COPYING).
+
+## Flashing
+
+Full instructions, wiring and troubleshooting: [docs/flashing.md](docs/flashing.md).
+
+Dump what is on the device now. This tool only reads; it cannot write.
+
+```
+python -I src/tools/uartdump.py --port COM7 --out-dir dumps/mine --verify
+```
+
+Build, or take the files from a [release](../../releases):
+
+```
+python -I src/tools/build.py      # build/doom.elf .bin .hex .map
+python -I src/tools/mkblob.py     # build/doomblob.bin
+```
+
+`arm-none-eabi-gcc` is found in `src/toolchain/arm-none-eabi`, in `$ARM_GNU_TOOLCHAIN`, or
+on `PATH`.
+
+Write it over UART, through the device's own bootloader. Start the tool, then switch the
+device on.
+
+```
+python -I src/tools/uartflash.py --port COM7 app  build/doom.bin
+python -I src/tools/uartflash.py --port COM7 blob build/doomblob.bin
+python -I src/tools/uartflash.py --port COM7 go
+```
+
+Or over SWD with a J-Link on PA13/PA14, which a closed device does not expose:
+
+```
+python -I src/tools/flash.py      # image and the bootloader's magic
+python -I src/tools/loadblob.py   # game data, through the running firmware
+```
+
+The image is linked for 0x08003000 and the bootloader's magic goes to 0x0807FFF0. Nothing
+in this repository writes below 0x08003000. That is the bootloader, its own erase command
+never clears it, and while it is intact the device can be re-flashed over three wires.
+
+## Layout
+
+```
+src/board/    panel, touch, dataflash, clock, backlight, menus, settings
+src/doom/     the DOOM engine and the port layer that runs it on this board
+src/data/     DOOM.DAT, the packed game data
+src/tools/    build, pack, flash, dump, and tests for the flasher
+docs/         flashing, hardware, the bootloader protocol, internals
+build/        output, not in git
+```
+
+How the port works, what the memory map looks like and which parts are easy to break:
+[docs/internals.md](docs/internals.md).
+
+## Releases
+
+Every push builds the firmware and publishes it: `doom.hex`, `doom.bin`, `doom.elf`,
+`doomblob.bin` and `SHA256SUMS`, plus a zip with the flashing tools and docs. The version
+comes from the `VERSION` file and the build number; a pushed `v*` tag makes a release of
+that name.
+
+## Licences and credits
+
+**GPL-2.0-or-later**, because the DOOM engine is. The full text is in [`COPYING`](COPYING).
+Anyone who hands on a built binary has to hand on the source of that same build with it.
+
+| What | Where | Licence |
+|---|---|---|
+| DOOM, Copyright (C) 1993-1996 id Software, Inc. | `src/doom/engine/` | GPL-2.0-or-later |
+| Chocolate Doom, Copyright (C) 2005-2014 Simon Howard and contributors, including its PC speaker rules | `src/doom/engine/`, `src/doom/port/game/s_pcspk.c` | GPL-2.0-or-later |
+| Code shared with Raven Software's Heretic and Hexen through Chocolate Doom, Copyright (C) 1993-2008 Raven Software | `src/doom/engine/m_misc.c`, `m_controls.*`, `v_video.c`, `d_ticcmd.h`, `tables.h` | GPL-2.0-or-later |
+| Overrun emulation from PrBoom-plus, Copyright (C) 2005, 2006 Andrey Budko | `src/doom/engine/p_map.c`, `p_maputl.c`, `p_spec.c` | GPL-2.0-or-later |
+| doomgeneric by ozkl, commit `dcb7a8dbc7a16ce3dda29382ac9aae9d77d21284`. Every imported file is listed with its hash in `src/doom/engine/UPSTREAM.txt` | `src/doom/engine/` | GPL-2.0-or-later |
+| The DOOM port this firmware builds on: the strip renderer, the data pack readers, the overlay and object code, Copyright (C) 2026 Artur Bieniek | `src/doom/` | GPL-2.0-or-later |
+| font8x8 by Daniel Hepper, after Marcel Sondaar's `font8_8.asm` and the IBM VGA fonts | `src/doom/platform/mcu/font8x8.c` | public domain |
+| Raster images of DejaVu Sans Bold, rendered by `src/tools/mkfont.py`. Only the rasters are here, not the font file | `src/board/font_ui.c` | Bitstream Vera / Arev, notice in that file |
+| Board layer and tools: panel, touch, dataflash, clock, backlight, menus, settings | `src/board/`, `src/tools/` | GPL-2.0-or-later |
+
+Licence headers stay with the code they came with: the files under `src/doom/` keep their
+authors' notices, and `src/board/font_ui.c` keeps the font's. Nothing else carries a
+per-file header; the board layer and the tools are covered by this section.
+
+`src/data/DOOM.DAT` is packed from id Software's DOOM 1.9 **shareware** IWAD, which may be
+redistributed. It holds episode 1 maps E1M1 and E1M5 and is not the registered game. The
+registered IWAD, and anything converted from one, is not here and must not be added. The
+strings and tables in the pack that come from the engine stay GPL-2.0-or-later.
+
+Not affiliated with, endorsed or sponsored by id Software, ZeniMax Media, Microsoft, or the
+maker of the device. DOOM is a registered trademark of id Software LLC, a ZeniMax Media
+company.
