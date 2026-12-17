@@ -102,6 +102,12 @@ typedef struct {
 
 extern board_set_t board_set;
 
+/* ---- Control over the test points (uartctl.c) ----
+   One received byte, from the USART1 interrupt. The firmware answers memory
+   and settings commands itself, so a bench without a debugger can still look
+   inside. See docs/uart-control.md. */
+void board_uart_rx(uint8_t c);
+
 int board_set_load(void *dst, uint32_t size, uint16_t version);
 int board_set_save(const void *src, uint32_t size, uint16_t version);
 /* Hands board_set.t* over to the running touch path. */

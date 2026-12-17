@@ -236,6 +236,10 @@ void SysTick_Handler(void)
     board_systick();
 }
 
+/* In rtt.c, where USART1 lives: the flasher's knock restarts the meter
+   so the bootloader's window opens under it. */
+void USART1_IRQHandler(void);
+
 void RTCAlarm_IRQHandler(void)
 {
     EXTI_PR = 1u << 17;
@@ -269,5 +273,6 @@ __attribute__((section(".vectors"), used)) const uintptr_t vectors[VEC_COUNT] = 
     [14] = (uintptr_t)Default_Handler,
     [15] = (uintptr_t)SysTick_Handler,
     [16 ... VEC_COUNT - 1] = (uintptr_t)Default_Handler,
+    [53] = (uintptr_t)USART1_IRQHandler,   /* IRQ 37: the flasher's knock */
     [57] = (uintptr_t)RTCAlarm_IRQHandler,
 };

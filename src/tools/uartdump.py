@@ -27,6 +27,18 @@ from bootsim import BootSim, crc16, AT45_LIMIT, AT45_PAGE  # noqa: E402
 
 FLASH_BASE = 0x08000000
 FLASH_SIZE = 0x80000          # 512 KiB, measured -- not the 256 the datasheet claims
+# The last eight bytes do not come back. Command 8 is answered with silence --
+# no error frame, nothing -- when the read starts inside the magic at
+# 0x0807FFF0, and equally when it would run past 0x0807FFF8. The guard that
+# stops command 2 from overwriting the magic evidently sits in front of the
+# read path too. Measured on this device: 0x0807FF80 + 120 comes back with the
+# magic in it, while 0x0807FF88 + 120, 0x0807FFF0 + 1 and everything else that
+# touches the top eight bytes gets nothing.
+#
+# They are erased flash (0xFF) on every device seen so far, so the dump fills
+# them in and says so. Losing a three-minute transfer over eight bytes of
+# 0xFF -- which is what used to happen -- helps nobody.
+UNREADABLE_TAIL = 8
 EXTRAS = [
     ("optionbytes", 0x1FFFF800, 0x10),
     ("systemmemory", 0x1FFFF000, 0x800),
@@ -139,9 +151,13 @@ def main(argv=None, link=None):
             "\n".join(t.decode("latin1") for t in ident if t) + "\n")
 
         if not a.skip_int:
-            data = grab(b, FLASH_BASE, FLASH_SIZE, "internal")
+            data = grab(b, FLASH_BASE, FLASH_SIZE - UNREADABLE_TAIL, "internal")
+            print("  CRC of what was read: %04X" % (crc16(data) ^ 0xF021))
+            data += b"\xff" * UNREADABLE_TAIL
             open(os.path.join(a.out_dir, "flash_512k.bin"), "wb").write(data)
-            print("  CRC of the dump: %04X" % (crc16(data) ^ 0xF021))
+            print("  0x%08X..0x%08X cannot be read over this protocol, filled with 0xFF"
+                  % (FLASH_BASE + FLASH_SIZE - UNREADABLE_TAIL,
+                     FLASH_BASE + FLASH_SIZE - 1))
 
         if not a.skip_ext:
             ext = grab(b, 0, AT45_LIMIT, "external")

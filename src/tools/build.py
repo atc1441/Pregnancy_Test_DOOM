@@ -110,7 +110,7 @@ def sources():
         out.append(os.path.join(SRC, "platform", "mcu", name))
     out.append(os.path.join(SRC, "input", "gestures.c"))
     for name in (
-        "startup.c", "rtt.c", "lcd.c", "font_ui.c", "nor.c",
+        "startup.c", "rtt.c", "uartctl.c", "lcd.c", "font_ui.c", "nor.c",
         "inflate.c", "plat.c", "ui.c", "settings.c", "rtc.c", "shell.c",
         "fault.c",
     ):

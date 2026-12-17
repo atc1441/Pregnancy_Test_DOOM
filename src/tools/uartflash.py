@@ -54,22 +54,60 @@ class SerialLink:
         import serial
         self.ser = serial.Serial(port, baud, bytesize=serial.EIGHTBITS,
                                  parity=serial.PARITY_EVEN, stopbits=serial.STOPBITS_ONE,
-                                 timeout=0.05)
+                                 timeout=0.004)
 
     def set_baud(self, baud):
         self.ser.baudrate = baud
+
+    def flush_input(self):
+        self.ser.reset_input_buffer()
+
+    def read_any(self, timeout):
+        """The first bytes that arrive, with no tail wait.
+
+        For a command whose whole answer is one 0x90, waiting for the line to
+        fall quiet afterwards adds the tail to every single frame -- ten
+        milliseconds on twenty-five of real work, a third of the time spent
+        waiting for nothing."""
+        end = time.time() + timeout
+        while time.time() < end:
+            n = self.ser.in_waiting
+            if n:
+                return self.ser.read(n)
+            # Blocking for one byte is how we wait without spinning -- but it
+            # has to be kept. Dropping it threw away every ack that happened
+            # to arrive during the wait, and the write died on the first one.
+            b = self.ser.read(1)
+            if b:
+                return b
+        return b""
 
     def write(self, data):
         self.ser.write(data)
 
     def read(self, timeout):
+        """Everything the line has to say, until it falls quiet.
+
+        Two things used to make this slow, and both were the clock rather
+        than the line. ser.read(256) waits for 256 bytes or for its own
+        timeout, and a reply is about 135, so it always waited the timeout
+        out; and when nothing had arrived yet, read(1) blocked for the same
+        span. With the port's timeout at 50 ms a reply that is over in 12 ms
+        cost 50, and a dump of the internal flash crawled at 0.8 KB/s on a
+        line good for eleven.
+
+        So: ask for what has actually arrived, and keep the port's own
+        timeout short enough that an empty look costs almost nothing. The
+        tail is what guards against a reply arriving in pieces -- 10 ms is
+        over a hundred character times at 115200."""
         end = time.time() + timeout
         out = bytearray()
         while time.time() < end:
-            b = self.ser.read(256)
+            n = self.ser.in_waiting
+            b = self.ser.read(n if n else 1)
             if b:
                 out += b
-                end = time.time() + 0.02       # let the tail run in
+                end = time.time() + 0.010      # let the tail run in
             elif out:
                 break
         return bytes(out)
@@ -84,6 +122,12 @@ class SimLink:
     def __init__(self, sim):
         self.sim = sim
         self.buf = bytearray()
+
+    def flush_input(self):
+        pass
+
+    def read_any(self, timeout):
+        return self.read(timeout)
 
     def set_baud(self, baud):
         pass
@@ -138,19 +182,53 @@ class Boot:
                 i += 1
         return out
 
-    def talk(self, cmd, data=b"", timeout=2.0, want=None):
+    def talk(self, cmd, data=b"", timeout=2.0, want=None, ack=False):
+        """Send a command and bring back what it answers.
+
+        With `want`, wait for that frame rather than for the line to fall
+        quiet. The two are not the same: a command that does real work first
+        -- erase a quarter megabyte, run a CRC over 190 KB -- acknowledges
+        with 0x90 at once and sends its frame only when it is done. In
+        between the line is silent, and reading until silence therefore
+        collects the ack, declares victory and hands back the wrong thing,
+        while the device is still busy and deaf to whatever comes next."""
+        # Start from a quiet line: an answer still on its way from an earlier
+        # command would otherwise be read as the answer to this one. That is
+        # what "no answer to command 1 (16 bytes of noise)" was -- the bytes
+        # were real, they just belonged to the question before.
+        self.link.flush_input()
         self.link.write(self.frame(cmd, data))
-        raw = self.link.read(timeout)
-        rep = self.parse(raw)
-        if not rep:
-            raise RuntimeError("no answer to command %d (%d bytes of noise)"
-                               % (cmd, len(raw)))
+        if ack:
+            # The answer is a single 0x90; stop as soon as anything arrives.
+            raw = bytearray()
+            end = time.time() + timeout
+            while time.time() < end:
+                raw += self.link.read_any(0.2)
+                rep = self.parse(bytes(raw))
+                if rep:
+                    return rep
+            raise RuntimeError("no answer to command %d (%d bytes: %s)"
+                               % (cmd, len(raw), bytes(raw[:40]).hex()))
+        raw = bytearray(self.link.read(timeout if want is None else 1.0))
         if want is not None:
-            for kind, c, d in rep:
-                if kind == "frame" and c == want:
-                    return d
-            raise RuntimeError("command %d: no frame %d, got %r instead"
-                               % (cmd, want, [r[0] for r in rep]))
+            end = time.time() + timeout
+            while True:
+                for kind, c, d in self.parse(bytes(raw)):
+                    if kind == "frame" and c == want:
+                        return d
+                if time.time() >= end:
+                    break
+                raw += self.link.read(1.0)
+            rep = self.parse(bytes(raw))
+            if not rep:
+                raise RuntimeError("no answer to command %d (%d bytes of noise)"
+                                   % (cmd, len(raw)))
+            raise RuntimeError("command %d: no frame %d within %.0f s, got %r"
+                               % (cmd, want, timeout, [r[0] for r in rep]))
+        rep = self.parse(bytes(raw))
+        if not rep:
+            raise RuntimeError("no answer to command %d (%d bytes: %s)"
+                               % (cmd, len(raw), bytes(raw[:40]).hex()))
         return rep
 
     # -- getting in ------------------------------------------------------------
@@ -181,6 +259,7 @@ class Boot:
                     for kind, c, d in self.parse(raw):
                         if kind == "frame" and c == 0:
                             self.drain()
+                            self.sync()
                             return baud, d
         raise RuntimeError("the bootloader does not answer -- switch the device "
                            "off and on while this is running")
@@ -191,9 +270,39 @@ class Boot:
         while self.link.read(0.15):
             pass
 
+    def sync(self):
+        """Hand the caller a line that answers.
+
+        The first command after a knock goes missing. Measured: knock, then
+        three command 0 in a row -- the first gets nothing, the second and
+        third answer at once. The device is still working through the sixty
+        frames the knock threw at it and swallows what lands on top.
+
+        That is why erase() kept failing with "no answer to command 1" while
+        a dump sailed past the same gap: grab() retries three times, erase()
+        asked once. Rather than give every caller a retry, spend one throwaway
+        command 0 here, and nobody downstream has to know."""
+        for _ in range(6):
+            try:
+                self.talk(0, timeout=1.0)
+                return
+            except RuntimeError:
+                self.drain()
+
     # -- building blocks -------------------------------------------------------
-    def erase(self):
-        self.talk(1, timeout=20.0)
+    def erase(self, timeout=25.0):
+        """Erase pages 6..255 and wait for it to finish.
+
+        Command 1 answers 0x90 at once and only then starts erasing a quarter
+        of a megabyte; when it is done it sends frame 4. Waiting for the line
+        to fall quiet is therefore not enough -- it falls quiet immediately,
+        while the chip is still busy, and the first write that follows is sent
+        into a device that is not listening and simply vanishes. That is what
+        "no answer to command 2" was.
+
+        So wait for frame 4, not for silence -- which is what talk() with a
+        `want` now does for every such command."""
+        self.talk(1, timeout=timeout, want=4)
 
     def read_mem(self, addr, n):
         out = bytearray()
@@ -226,7 +335,15 @@ class Boot:
         off = 0
         while off < len(data):
             part = data[off:off + CHUNK]
-            rep = self.talk(2, (addr + off).to_bytes(4, "little") + part, timeout=5.0)
+                # ack=True would stop at the first byte instead of waiting for
+            # the line to go quiet, and on the internal flash it was 21%
+            # faster. It also broke the dataflash on the very first write --
+            # eight bytes came back that were no ack and no frame, and
+            # nothing after them. Until that is understood, correctness
+            # wins: a fifth slower costs nine seconds, stopping halfway
+            # costs the device.
+            rep = self.talk(2, (addr + off).to_bytes(4, "little") + part,
+                            timeout=5.0)
             for kind, c, d in rep:
                 if kind == "frame" and c == 2:
                     raise RuntimeError("write error %d at 0x%08X"
@@ -415,19 +532,30 @@ def cmd_restore(b, a):
     if not (have_i or have_e):
         print("  neither flash_512k.bin nor dataflash_p264.bin in %s" % d)
         return 1
-    b.knock(seconds=_secs(a), bauds=_bauds(a))
-    if a.backup:
-        _backup(b, a.backup)
-    rc = 0
+    # Everything that can be done before knocking is done before knocking.
+    # Every accepted command holds the device for two seconds, and work done
+    # after the knock eats into that: trimming the image used to take 2.1 s on
+    # its own -- see below -- so the erase that followed arrived at a device
+    # that had already jumped into the application, and failed with "no answer
+    # to command 1".
+    body = magic = None
     if have_i and not a.skip_int:
         img = open(fi, "rb").read()
         off = APP_BASE - FLASH_BASE
         end = MAGIC_ADDR - FLASH_BASE
-        body = img[off:end]
-        while body and body[-1] == 0xFF:
-            body = body[:-1]
+        # rstrip, not a loop that slices one byte at a time: that copied the
+        # whole buffer on every one of the 262128 trailing 0xFF, which is how
+        # a tenth of a second's work became 2.1 seconds.
+        body = img[off:end].rstrip(b"\xff")
         body += b"\xff" * ((-len(body)) % 4)
         magic = int.from_bytes(img[end:end + 4], "little") if len(img) >= end + 4 else 0
+    ext = open(fe, "rb").read() if (have_e and not a.skip_ext) else None
+
+    b.knock(seconds=_secs(a), bauds=_bauds(a))
+    if a.backup:
+        _backup(b, a.backup)
+    rc = 0
+    if body is not None:
         print("internal: %d bytes from 0x%08X (bootloader stays, magic comes last)"
               % (len(body), APP_BASE))
         b.erase()
@@ -443,8 +571,7 @@ def cmd_restore(b, a):
             print("  magic set")
         else:
             print("  the dump held no magic -- none is set")
-    if have_e and not a.skip_ext:
-        ext = open(fe, "rb").read()
+    if ext is not None:
         print("external: writing %d pages ..." % (len(ext) // AT45_PAGE))
         b.program(0, ext, progress=_bar)
         rc |= _check_at45(b, ext, a)

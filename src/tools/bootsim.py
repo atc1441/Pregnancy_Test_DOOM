@@ -172,6 +172,16 @@ class BootSim:
             n = data[4]
             if n >= 0x79:
                 n = 120
+            # The device answers a read at the very top of flash with silence:
+            # nothing comes back when it starts inside the magic, and nothing
+            # when it would run past MAGIC_ADDR + 8. Measured on a real one --
+            # 0x0807FF80 + 120 returns the magic, 0x0807FF88 + 120 returns
+            # nothing at all. The guard in front of command 2 evidently covers
+            # reading too. Without this the model was easier to satisfy than
+            # the device, which is the one thing a model must never be.
+            if addr >= MAGIC_ADDR or addr + n > MAGIC_ADDR + 8:
+                if FLASH_BASE <= addr < FLASH_BASE + 0x80000:
+                    return
             self._send(8, b"\x00" + addr.to_bytes(4, "little") + bytes([n])
                        + self._rd(addr, n))
         else:

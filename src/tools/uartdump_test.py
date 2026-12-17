@@ -40,7 +40,13 @@ def main():
     got_int = open(os.path.join(out, "flash_512k.bin"), "rb").read()
     got_ext = open(os.path.join(out, "dataflash_p264.bin"), "rb").read()
     check("internal: 512 KiB", len(got_int) == ud.FLASH_SIZE, "%d" % len(got_int))
-    check("internal: byte for byte as in the device", got_int == flash_before)
+    # The top eight bytes cannot be read over this protocol (see uartdump.py),
+    # so the dump fills them. Everything below them must still match exactly.
+    tail = ud.UNREADABLE_TAIL
+    check("internal: byte for byte as in the device, as far as it can be read",
+          got_int[:-tail] == flash_before[:-tail])
+    check("internal: the unreadable tail is filled with 0xFF",
+          got_int[-tail:] == b"\xff" * tail)
     check("internal: the magic is in the dump",
           int.from_bytes(got_int[MAGIC_ADDR - FLASH_BASE:][:4], "little") == 0x87654321)
     check("external: 4096 times 264", len(got_ext) == AT45_LIMIT, "%d" % len(got_ext))

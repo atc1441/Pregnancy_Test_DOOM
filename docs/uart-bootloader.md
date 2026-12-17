@@ -82,7 +82,7 @@ external flash, which is what `uartflash.py blob` uses.
 
 | CMD | Data in | Answer |
 |---|---|---|
-| 0 | — | frame 0: status 0, version 300, MCU name, `F.0018.403.01.01  Dec 19 2012 14:49:52`, four zero bytes, magic address 0x0807FFF0 |
+| 0 | — | frame 0: status 0, version 300, MCU name, a build string, four zero bytes, magic address 0x0807FFF0 |
 | 1 | — | 0x90, then erase of pages 6..255, then frame 4 like command 4 |
 | 2 | address (4, LE) + payload | 0x90 on success, else frame 2 with 12 bytes: error code, address, the word at that address |
 | 3 | — | writes the magic; 0x90 or frame 2 |
@@ -94,6 +94,24 @@ external flash, which is what `uartflash.py blob` uses.
 Error codes from command 2: **1** = the range would overwrite the magic, refused.
 **2** = programming failed, or the read-back did not match.
 
+### The top of flash cannot be read
+
+Command 8 is answered with **silence** -- no frame, no error code, nothing -- when the read
+starts at or above the magic (0x0807FFF0), and equally when it would run past
+0x0807FFF8. Measured on a device:
+
+| Request | Answer |
+|---|---|
+| `0x0807FF80` + 120 | fine, and the magic is in the data |
+| `0x0807FF88` + 120 | nothing |
+| `0x0807FFF0` + 1 | nothing |
+| `0x0807FFF8` + 1 | nothing |
+
+So the guard that stops command 2 from overwriting the magic covers the read path too, and
+it refuses by saying nothing rather than by returning error 1. The last **eight bytes** of
+flash are therefore not readable over this protocol at all. They are erased (0xFF) on the
+devices seen so far; `uartdump.py` fills them in and reports that it did.
+
 Command 2 writes **word by word** (`len >> 2`), so the payload should be a multiple of 4.
 `L` is a single byte, which leaves room for up to 251 payload bytes in one frame.
 
@@ -103,6 +121,38 @@ address. With no data it resets the CRC state; several calls accumulate.
 There is one quirk worth knowing when writing the dataflash: a page is only committed when
 its **66th word** arrives. Write 65 words and nothing lands. `uartflash.py` always pads to
 whole pages because of it.
+
+### The build string differs between devices
+
+Command 0 returns a build string, and it is not the same everywhere. Two devices seen so
+far:
+
+| Device | String |
+|---|---|
+| one | `F.0018.403.01.01  Dec 19 2012 14:49:52` |
+| another | `STM32F10x&F.0009.403.01.06  Jul  5 2011 17:07:44` |
+
+Both answer version 300 and both name the magic at 0x0807FFF0, so the protocol is the
+same; only the string is not. Do not match on it.
+
+## Two things that look like silence but are not
+
+Both cost an afternoon, and both come from treating a quiet line as a ready device.
+
+**The first command after the knock is swallowed.** The knock sends sixty frames in one
+go to be sure one lands in the 50 ms window. The device answers every one of them, and
+while it is working through that backlog it ignores what arrives on top. Measured: knock,
+then three command 0 in a row -- the first gets nothing, the second and third answer at
+once. Spend one throwaway command after knocking, and the real one gets through.
+
+**Commands 1 and 5 acknowledge before they work.** Erase answers `0x90` immediately and
+then erases a quarter of a megabyte; the CRC answers `0x90` and then reads however much
+was asked for. Only when they are finished does the frame come (4 for erase, 5 for the
+CRC). In between the line is silent -- so a reader that waits for silence collects the
+ack, decides it is done, and sends the next command into a device that is still busy and
+deaf. That next command simply vanishes, with no error anywhere.
+
+So: wait for the frame you expect, not for the line to go quiet.
 
 ## CRC16
 

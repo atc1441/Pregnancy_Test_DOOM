@@ -14,10 +14,10 @@ deflated block by block, and pulled off the SPI bus while you walk. The device's
 left exactly where it is, so the case never has to come open: firmware and game data go in
 over the two test points PA9 and PA10.
 
-| | | | |
-|---|---|---|---|
-| ![Start screen](docs/img/menu.png) | ![DOOM](docs/img/doom.png) | ![Stick test](docs/img/stick-test.png) | ![Settings](docs/img/settings.png) |
-| start screen | E1M1 | strip reader | settings |
+| | | |
+|---|---|---|
+| ![Start screen](docs/img/menu.png) | ![DOOM](docs/img/doom.png) | ![Settings](docs/img/settings.png) |
+| start screen | E1M1 | settings |
 
 Those are the device's own pixels, pulled out of the panel over SWD with
 [`src/tools/shot.py`](src/tools/shot.py) -- not mock-ups and not a camera.
@@ -65,18 +65,21 @@ glass pixels wide and a row is one. The engine's own message line is no use for 
 status band is addressed to glass rows 200..239, which is where the pad and FIRE are, so
 nothing written there is ever seen.
 
-**The start screen** draws the test stick with its result window, the time, and four
-buttons: DOOM, STICK TEST, SETTINGS and OFF. Picking DOOM shows a positive result, two
-blue lines and a red cross. It watches the head once a second too: push a strip in here and
-it goes to STICK TEST and reads it, without being told which button to press. The backlight
-goes dim for the last five seconds before standby, which comes after an idle time you can
-set.
+**The start screen** is the test. It draws the stick with its result window, the time, and
+three buttons: DOOM, SETTINGS and OFF. The window stays empty until something has actually
+been measured -- an empty head says INSERT TEST and nothing else, because a result nobody
+measured is worse than no result.
 
-**STICK TEST** reads the strip in the head. It measures as soon as the screen opens, looks
-once a second for a stick going in and reads it by itself when one does, and says what the
-device was built to say: NOT PREGNANT, PREGNANT, or TEST INVALID when the control line is
-missing. Underneath it prints what the reader actually saw, channel by channel, so the
-verdict can be checked rather than believed.
+![The start screen with a strip in the head](docs/img/home-stick.jpg)
+
+Push a strip in and it reads it by itself, without being told which button to press, and
+says what the device was built to say: NOT PREGNANT, PREGNANT, or TEST INVALID when the
+control line is missing. The lines in the window are drawn the way they were found, grey or
+blue, and the window shows a minus or a plus. Underneath it prints what the reader actually
+saw, channel by channel, so the verdict can be checked rather than believed.
+
+The backlight goes dim for the last five seconds before standby, which comes after an idle
+time you can set.
 
 **SETTINGS** holds everything else:
 
@@ -157,11 +160,30 @@ on `PATH`.
 Write it over UART, through the device's own bootloader. Start the tool, then switch the
 device on.
 
+![The test points on the back of the case](docs/img/test-points.jpg)
+
+Five pads sit under the battery lid, reachable without opening the case: from the top,
+battery positive, PA8 which the bootloader leaves alone, PA9 its TX, PA10 its RX, and
+ground. TX goes to the adapter's RX and RX to its TX. The device runs at 3.3 V, so the
+adapter has to as well.
+
 ```
 python -I src/tools/uartflash.py --port COM7 app  build/doom.bin
 python -I src/tools/uartflash.py --port COM7 blob build/doomblob.bin
 python -I src/tools/uartflash.py --port COM7 go
 ```
+
+The same two pins reach the running firmware, not just the bootloader. It answers for
+itself: memory, settings, and a way back into the bootloader without touching the power.
+That is what a bench with no debugger needs to see what the device is doing.
+
+```
+python -I src/tools/uartctl.py --port COM7 hello
+python -I src/tools/uartctl.py --port COM7 settings
+python -I src/tools/uartctl.py --port COM7 read 0x20000000 64
+```
+
+Full description: [docs/uart-control.md](docs/uart-control.md).
 
 Or over SWD with a J-Link on PA13/PA14, which a closed device does not expose:
 
@@ -200,7 +222,7 @@ src/board/    panel, touch, dataflash, clock, backlight, menus, settings
 src/doom/     the DOOM engine and the port layer that runs it on this board
 src/data/     DOOM.DAT, the packed game data
 src/tools/    build, pack, flash, dump, screenshots, and tests for the flasher
-docs/         flashing, hardware, the bootloader protocol, internals
+docs/         flashing, hardware, the UART protocols, internals
 docs/img/     the screenshots above, straight off the device
 build/        output, not in git
 ```
