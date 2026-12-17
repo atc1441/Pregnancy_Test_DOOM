@@ -34,8 +34,9 @@
 // Reader head: a test stick pushed into the head is FIRE, held down while it stays in and
 // released when it is pulled out, and it taps USE once on the way in, exactly like the FIRE
 // button. II_Configure arms the head (plat_stick_arm) and the state is read once per tic
-// from plat_stick_in. Outside the game it does nothing, and a stick already in the head
-// when the game starts is not counted as an insertion.
+// from plat_stick_in. It follows the level and not the edge, so a strip put in before the
+// game started holds the trigger down as soon as there is a level, and one put in while a
+// menu or a demo is up is not lost. Outside a level it does nothing.
 // A monster killed while the stick is the trigger gets a test result on the HUD, see
 // II_StickKill.
 //
@@ -97,3 +98,13 @@ void I_InputTic(void);
 // is not the player at this screen, or when messages are off.
 struct player_s;
 void II_StickKill(struct player_s *p);
+
+// Puts the result across the middle of the view, growing to full size over
+// half a second, and takes it down when its time is up. The renderer calls it
+// for each strip after R_DrawStrip and before the strip is pumped, so the
+// words are part of the picture: drawn over the finished frame they flickered,
+// once per frame, because the whole view is sent every frame. buf is n columns
+// of R_VIEWH palette indices starting at view column x0. The engine's own
+// message line is no use for this: its status band is addressed to glass rows
+// 200..239, under the D-pad and FIRE, so nothing written there is ever seen.
+void II_StickStrip(uint8_t *buf, int x0, int n);

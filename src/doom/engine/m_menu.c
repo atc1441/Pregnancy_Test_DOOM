@@ -138,8 +138,6 @@ enum
     MSG_OWN = 0x80,
     MSG_NOSAVE = MSG_OWN,
     MSG_NONIGHTMARE,
-    MSG_USB,
-    MSG_BENCH,
     MSG_BADSAVE
 };
 
@@ -149,8 +147,6 @@ static const char *const ownmessages[] =
 {
     "save.dat is missing or not usable",
     "nightmare is not available\non the meter.\n\npress a key.",
-    "open the data drive on usb?\nthe game ends. (y/n)",
-    "run the benchmark?\nthe game ends. (y/n)",
     "this save is damaged"
 };
 
@@ -169,8 +165,6 @@ static void M_SaveSelect(int choice);
 
 static void M_ChangeMessages(int choice);
 static void M_ChangeSound(int choice);
-static void M_UsbDrive(int choice);
-static void M_Benchmark(int choice);
 
 static void M_DrawMainMenu(void);
 static void M_DrawNewGame(void);
@@ -239,8 +233,6 @@ enum
     endgame,
     messages,
     sound,
-    usbdrive,
-    benchmark,
     opt_end
 } options_e;
 
@@ -248,9 +240,7 @@ static const menuitem_t OptionsMenu[]=
 {
     {1,DMC_UI_M_ENDGAM,	M_EndGame},
     {1,DMC_UI_M_MESSG,	M_ChangeMessages},
-    {2,-1,		M_ChangeSound},
-    {1,-1,		M_UsbDrive},
-    {1,-1,		M_Benchmark}
+    {2,-1,		M_ChangeSound}
 };
 
 
@@ -482,8 +472,6 @@ static void M_DrawOptions(void)
                       V_UIPatch(msgNames[showMessages]));
 
     M_OptionText(sound, "sound", soundNames[dmc_set.sound % 3]);
-    M_OptionText(usbdrive, "usb drive", NULL);
-    M_OptionText(benchmark, "benchmark", NULL);
 }
 
 static void M_Options(int choice)
@@ -523,26 +511,7 @@ static void M_ChangeSound(int choice)
 
 
 //
-// The data drive on USB and the benchmark end the game: the play loop
-// of the meter runs them (fe.action)
-//
-static void M_UsbDrive(int choice)
-{
-    M_StartMessage(MSG_USB, true);
-}
 
-static void M_Benchmark(int choice)
-{
-    M_StartMessage(MSG_BENCH, true);
-}
-
-static void M_Action(int key, int action)
-{
-    if (key != key_menu_confirm)
-	return;
-    fe.action = action;
-    M_ClearMenus ();
-}
 
 
 //
@@ -776,12 +745,6 @@ static int M_MessageResponse(int key)
 	break;
       case DMC_STR_QUITMSG:
 	M_QuitResponse(key);
-	break;
-      case MSG_USB:
-	M_Action(key, FE_ACT_USB);
-	break;
-      case MSG_BENCH:
-	M_Action(key, FE_ACT_BENCH);
 	break;
       case MSG_NONIGHTMARE:
 	return 1;

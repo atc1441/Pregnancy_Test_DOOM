@@ -23,7 +23,11 @@ MEMORY
 
 STACK_SIZE = 0x1000;
 /* Four decoded AT45 blocks live in the core. The plan budget still fits. */
-CORE_SIZE  = 0x4800;
+/* Raised from 0x4800 by 32 bytes: the fixed core was full to the last byte
+   and the result strip of the game needs three pointers' worth. The dynamic
+   region below loses the same 32 out of about 26,500, which no frame plan
+   notices. */
+CORE_SIZE  = 0x4820;
 
 FRAME_BASE = ORIGIN(RAM) + STACK_SIZE + CORE_SIZE;
 RAM_END    = ORIGIN(RAM) + LENGTH(RAM);

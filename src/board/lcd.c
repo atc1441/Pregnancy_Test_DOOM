@@ -593,12 +593,20 @@ static void draw_key(const struct board_key *k, uint16_t c)
     }
 }
 
+/* The panel's own gradient, named rather than written twice: board_draw_bar
+   lays it down and anything that has to match it reads the same numbers. */
+#define GRAD_Y (SCR_BAR_Y - 2)
+#define GRAD_H (SCR_H - (SCR_BAR_Y - 2))
+#define GRAD_TOP 0x18E3u
+#define GRAD_BOT 0x0000u
+
+
 void board_draw_bar(void)
 {
     int i;
     /* The bar itself: a gradient instead of black, or the buttons float on a
        surface with no depth. */
-    board_vgrad(0, SCR_BAR_Y - 2, SCR_W, SCR_H - (SCR_BAR_Y - 2), 0x18E3u, 0x0000u);
+    board_vgrad(0, GRAD_Y, SCR_W, GRAD_H, GRAD_TOP, GRAD_BOT);
     board_fill(0, SCR_BAR_Y - 4, SCR_W, 2, 0xFD20u);
     board_fill(0, SCR_BAR_Y - 2, SCR_W, 1, 0x4208u);
     /* The pad is one body: shadow, border, and inside it the four arms,
@@ -824,6 +832,46 @@ void lcd_fill(int x0, int y0, int x1, int y1, uint16_t c)
 
 static int pump_on, pump_x, pump_x1, pump_y0, pump_y1, pump_h, pump_dbl;
 static int last_sx;
+/* Column mapping of the window being pumped. The 3D view is 320 engine
+   columns wide and the glass is 240, so SXOF throws away every fourth one --
+   fine for a wall, ruinous for an 8 px font, which loses two columns of every
+   character. A window that is narrow enough to fit the glass outright does
+   not need that: it goes across one to one, shifted so that the engine's
+   centre line lands on the glass's. The menus are such windows, the view is
+   not, so the game keeps exactly the rendering it had. */
+static int pump_raw, pump_raw_req, pump_zoom = 1, pump_xo, pump_yo;
+
+/* A screen asks for this over its whole box, not per piece: the compositor
+   cuts a screen into runs of dirty columns, and deciding per piece would send
+   a narrow run one way while a wide one of the same screen went the other --
+   the picture would come apart down the middle.
+
+   What it grants: the box is centred on the glass and blown up as far as it
+   still fits. Centred, because a fixed shift puts the engine's centre line on
+   the glass's, and a screen that is not itself centred in the engine's 320
+   columns -- the options page starts at column 60 -- then sits off to one
+   side. Blown up, because unsqueezing alone was not enough: the glyphs of the
+   menu patches are ten rows tall, and ten rows on this glass is exactly what
+   "cannot read it" means. */
+void pump_raw_window(int x0, int x1, int y0, int y1)
+{
+    int w = x1 - x0 + 1, h = y1 - y0 + 1, z;
+    pump_raw_req = 0;
+    if (w <= 0 || h <= 0 || w > SCR_W || h > VIEW_H)
+        return;
+    for (z = 3; z > 1; z--)
+        if (w * z <= SCR_W && h * z <= VIEW_H)
+            break;
+    pump_raw_req = 1;
+    pump_zoom = z;
+    pump_xo = (SCR_W - w * z) / 2 - x0 * z;
+    pump_yo = (VIEW_H - h * z) / 2 - y0 * z;
+}
+
+void pump_raw_off(void)
+{
+    pump_raw_req = 0;
+}
 
 void pump_begin(int x0, int x1, int y0, int y1, int flags)
 {
@@ -844,6 +892,7 @@ void pump_begin(int x0, int x1, int y0, int y1, int flags)
     pump_y0 = y0;
     pump_y1 = y1;
     pump_h = h;
+    pump_raw = pump_raw_req;
     {
         extern int detailshift;
         /* One submitted column covers 1 << detailshift engine columns. The
@@ -873,19 +922,35 @@ void pump_submit(const uint8_t *cols, int ncols)
         return;
     while (ncols > 0 && pump_x <= pump_x1) {
         int i, n = 0, prev = -1, r;
+        int z = pump_raw ? pump_zoom : 1;
         for (i = 0; i < pump_h; i++) {
             int ey = pump_y0 + i;
-            if (ey >= VIEW_H)
+            uint16_t c;
+            if (!pump_raw && ey >= VIEW_H)
                 break;
             (void)prev;
-            colbuf[n++] = pump_lut[cols[i]];
+            c = pump_lut[cols[i]];
+            for (r = 0; r < z && n < VIEW_H; r++)
+                colbuf[n++] = c;
         }
         for (r = 0; r < pump_dbl && pump_x <= pump_x1; r++, pump_x++) {
-            int sx = SXOF(pump_x);
-            if (sx == last_sx || n <= 0)
+            if (n <= 0)
                 continue;
-            last_sx = sx;
-            scr_vrun(sx, pump_y0, colbuf, n);
+            if (!pump_raw) {
+                int sx = SXOF(pump_x);
+                if (sx == last_sx)
+                    continue;
+                last_sx = sx;
+                scr_vrun(sx, pump_y0, colbuf, n);
+            } else {
+                int sy = pump_y0 * z + pump_yo, k;
+                for (k = 0; k < z; k++) {
+                    int sx = pump_x * z + pump_xo + k;
+                    if (sx < 0 || sx >= SCR_W || sy < 0 || sy + n > SCR_BAR_Y)
+                        continue;
+                    scr_vrun(sx, sy, colbuf, n);
+                }
+            }
         }
         cols += pump_h;
         ncols--;

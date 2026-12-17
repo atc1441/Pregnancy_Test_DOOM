@@ -25,6 +25,7 @@
 #include "fetch.h"
 #include "lcd.h"
 #include "ovl.h"
+#include "i_input.h"
 #include "r_strip.h"
 
 #ifdef R_FRAME_HOST
@@ -435,6 +436,8 @@ void R_DrawFrame(int tempscreen)
         r_attrbuf = attr_mem[cur];
 #endif
         R_DrawStrip(s0, s1);
+        // the test's answer, into the picture rather than over it
+        II_StickStrip(r_stripbuf, s0, s1 - s0);
         t1 = plat_cycles();
         ph_strip += t1 - t0;
 #ifdef DMC_ATTR

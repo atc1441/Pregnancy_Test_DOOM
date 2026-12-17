@@ -744,27 +744,66 @@ void board_opt_sweep(void)
     opt_idle();
 }
 
-/* The presence pair alone: PA7 answers on its own level and not on light, so
-   this needs neither the LED gate nor the working point -- which is why the
-   threshold of 640 was taken in exactly this state. */
+/* Presence, read the only way the head can read it: by light.
+
+   The presence pair on its own was the wrong thing to ask. PA7 under it gives
+   1293 counts with a strip in the head and 1293 counts with the head empty --
+   measured both ways on this device -- so the threshold of 640 it used to be
+   compared against answered "a strip is in" whatever was in there, and the
+   trigger below was held down over an empty head.
+
+   What does answer is a lit zone. The strip takes light off the detector: with
+   one in the head it reads 657..674 counts, with the head empty 1053..1071 --
+   measured one state at a time, strip out, strip in, with both an unused strip
+   and a developed one, which sit in the same band. The paper decides this, not
+   the lines printed on it. A gap of 379 counts is wide enough that the
+   thresholds below are nowhere near either side of it.
+
+   That is one conversion, not a measurement, once the gate, the working point
+   and the zone are standing -- which is why they are set up once and left
+   standing while the head is armed, exactly as the pair used to be. */
+#define STICK_ZONE 3u
+#define STICK_DARK 860u   /* below this there is paper in the beam */
+#define STICK_IN_TH 800u  /* and with hysteresis, because a strip sits loose */
+#define STICK_OUT_TH 920u
+
 static void stick_drive(void)
 {
-    opt_idle();
-    pin_set(GPIOD, 2u, 0);
-    pin_set(GPIOC, 5u, 0);
+    pin_cfg(GPIOA, 6u, PIN_ANALOG);
+    opt_pwm(1);
+    board_dac1(board_set.opt_ok ? board_set.opt_dac1 : 2400u);
+    board_dac2(0);
+    opt_zone_on(STICK_ZONE);
     pin_set(GPIOC, 10u, 0);
+}
+
+static void stick_release(void)
+{
+    opt_pwm(0);
+    board_dac1(0);
+    opt_idle();
+}
+
+/* PA6 settles slowly after a DAC step: board_opt_scan gives it 60 ms before it
+   believes a zone, and this wants the same before it believes a level. */
+static void stick_settle(void)
+{
+    uint32_t t = plat_ms();
+    while (plat_ms() - t < 65u)
+        iwdg_kick();
 }
 
 /* The head as a trigger, for the game.
 
-   A stick going in is a shot, and a shot has to land within a frame, not
-   within a second. board_stick_present() below drives the pair, waits out its
-   settle and lets go again -- fine once a second, hopeless at the rate a
-   button is polled: the settle alone would eat more of the budget than the
-   renderer gets. So while the game has the head armed the pair stays driven
-   and a poll is nothing but the conversion, about twenty microseconds, cheap
-   enough to sit in SysTick. The LED burns the whole time, which is what a
-   measurement does to it anyway, only for longer.
+   A strip in the head is a held trigger, and a trigger has to answer within a
+   frame, not within a second. board_stick_present() below sets the head up,
+   waits out its settle and lets go again -- fine once a second, hopeless at
+   the rate a button is polled: the settle alone would eat more of the budget
+   than the renderer gets. So while the game has the head armed the gate, the
+   working point and the zone stay standing and a poll is nothing but the
+   conversion, about twenty microseconds, cheap enough to sit in SysTick. The
+   LED burns the whole time, which is what a measurement does to it anyway,
+   only for longer.
 
    Two agreeing samples 5 ms apart decide. An edge is on record 10 ms after it
    happened: a third of the 30 ms the glass buttons need, and comfortably
@@ -781,11 +820,16 @@ static void stick_drive(void)
 
 static volatile uint8_t stick_armed;
 static volatile uint8_t stick_bits;
+/* What the last sample saw, for a meter that has to be set up against a head
+   nobody can see into. Nothing reads it but a debugger. */
+static volatile uint16_t stick_raw;
 
 static void stick_sample(void)
 {
-    unsigned in = adc_read(7u) > 640u ? STICK_IN : 0u;
+    unsigned v = adc_read(6u);
     unsigned b = stick_bits;
+    unsigned in = v < ((b & STICK_IN) ? STICK_OUT_TH : STICK_IN_TH) ? STICK_IN : 0u;
+    stick_raw = (uint16_t)v;
     /* The last sample and this one have to agree before the state moves. */
     if (in == (b & STICK_LAST) / STICK_LAST && in != (b & STICK_IN)) {
         b ^= STICK_IN;
@@ -802,17 +846,17 @@ void plat_stick_arm(int on)
     if (!on) {
         if (stick_armed) {
             stick_armed = 0;
-            opt_idle();
+            stick_release();
         }
         return;
     }
     if (stick_armed)
         return;
     stick_drive();
-    opt_wait();
-    /* Seeded from what is in the head right now, so a stick left in from a
-       measurement is not read as an insertion the moment the game starts. */
-    in = adc_quiet(7u) > 640u ? STICK_IN : 0u;
+    stick_settle();
+    /* Seeded from what is in the head right now, so the first tic of a game
+       does not see an edge that never happened. */
+    in = adc_quiet(6u) < STICK_DARK ? STICK_IN : 0u;
     stick_bits = (uint8_t)(in | in * STICK_LAST);
     stick_armed = 1;
 }
@@ -824,14 +868,15 @@ int plat_stick_in(void) { return (stick_bits & STICK_IN) != 0u; }
    it sets up the gate and waits out the DAC. */
 int board_stick_present(void)
 {
-    uint16_t pa7;
+    uint16_t v;
     if (stick_armed)
         return plat_stick_in();
     stick_drive();
-    opt_wait();
-    pa7 = adc_quiet(7u);
-    opt_idle();
-    return pa7 > 640u;
+    stick_settle();
+    v = adc_quiet(6u);
+    stick_raw = v;
+    stick_release();
+    return v < STICK_DARK;
 }
 
 void board_opt_scan(board_opt_t *o)

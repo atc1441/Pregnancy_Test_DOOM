@@ -71,6 +71,12 @@ void lcd_recover(void);
 extern uint16_t pump_lut[256];
 
 #define PUMP_DOUBLE 1  // low detail: every submitted column is sent twice
+// A screen whose whole width fits the glass (240 of the engine's 320 columns)
+// can go across one to one instead of being squeezed, which is what makes an
+// 8 px font readable: the squeeze drops every fourth column. Ask for it around
+// the screen, not around a piece of one, and turn it off again afterwards.
+void pump_raw_window(int x0, int x1, int y0, int y1);
+void pump_raw_off(void);
 
 // Opens the window x0..x1, y0..y1 (one RAMWR). Column height h = y1 - y0 + 1 must be a
 // multiple of 4 and at most 200, other windows go to plat_panic. The 3D view is

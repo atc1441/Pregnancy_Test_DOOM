@@ -9,9 +9,13 @@
 // from the same release"). When the install flow wants the 3 MB data drive on USB, the USB
 // overlay (dmc_usb.c) shows it to the PC and resets the meter afterwards. Else the engine
 // starts in play mode (fe_play.c): the title loop, where a button opens the menu, with the
-// chord resolver and sound. The test setting dmc_test.boot_bench shows the results screen
-// (REPORT overlay) first, with the demo results saved last: SAVE goes on to play mode, MODE
-// plays the demos (dmc_demo.c) and saves new results, HOLD opens the data drive on USB.
+// chord resolver and sound.
+//
+// The results screen and the benchmark behind it are gone from this build. They live in the
+// REPORT overlay, which build.py does not compile in (game_skip), so every way into them ran
+// into the loader's panic: "resident overlay 7 entry 0 missing". dmc_test.boot_bench kept
+// one of those ways open from the boot path, where nobody could even see it coming. The
+// field stays in dmc_test_t so the structure keeps its shape; nothing reads it.
 
 #include "doomdef.h"
 #include "doomstat.h"
@@ -113,7 +117,5 @@ void app_main(void)
     R_Init();
     P_Init();
     R_ExecuteSetViewSize();
-    if (dmc_test.boot_bench)
-        bench(0);
     play();
 }

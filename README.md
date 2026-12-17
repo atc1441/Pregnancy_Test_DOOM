@@ -30,10 +30,47 @@ Sound comes out of the device's piezo. The controls are drawn on the glass and r
 the touch panel: a D-pad with 42 px arms, a round FIRE that also triggers USE, and a MENU
 button.
 
+**The test stick is a trigger.** A strip in the reader head holds FIRE down for as long as
+it is in, and taps USE once on the way in, exactly like the FIRE button -- the head is a
+switch, and what the game reads is its level, not the moment it changed. That matters: put
+the strip in and then start a game, which is the way round anyone would do it, and an
+insertion the game had to catch would already be over. The head is sampled from the SysTick
+interrupt while the game has it armed, so the trigger follows within 10 ms -- a third of the
+time the glass buttons need.
+
+What the head answers on is light, not a level: the strip takes light off the detector, 660
+counts against 1060 for an empty head, measured one state at a time with a used strip and an
+unused one. Both sit in the same band, because the paper decides this and not the lines
+printed on it. The gate, the working point and one lit zone are set up once and left standing
+while the game has the head, so a poll is a single conversion of about twenty microseconds.
+
+And because it is a pregnancy test holding the trigger, a monster killed that way gets an
+answer:
+
+| | |
+|---|---|
+| ![Verdict](docs/img/doom-verdict.png) | ![Verdict, German](docs/img/doom-verdict-de.png) |
+
+Which answer is `M_Random`'s business, not `P_Random`'s -- a line of text drawn from the
+play simulation's generator would pull every recorded demo out of step. It grows out of the
+middle of the view over half a second and stands there for two and a half.
+
+It is drawn into the picture, not over it. The renderer sends the whole 3D view every frame,
+so words painted on the finished frame were wiped and put back twenty times a second, which
+is exactly what that looks like. Instead the characters go into the strip buffer between
+`R_DrawStrip` and the pump, as palette indices among the wall columns -- nothing comes after
+them, so there is nothing to flicker and nothing to clean up afterwards. They are sampled
+out of the 8x8 font at three rows per column of width, because a rendered column is three
+glass pixels wide and a row is one. The engine's own message line is no use for this: the
+status band is addressed to glass rows 200..239, which is where the pad and FIRE are, so
+nothing written there is ever seen.
+
 **The start screen** draws the test stick with its result window, the time, and four
 buttons: DOOM, STICK TEST, SETTINGS and OFF. Picking DOOM shows a positive result, two
-blue lines and a red cross. The backlight goes dim for the last five seconds before
-standby, which comes after an idle time you can set.
+blue lines and a red cross. It watches the head once a second too: push a strip in here and
+it goes to STICK TEST and reads it, without being told which button to press. The backlight
+goes dim for the last five seconds before standby, which comes after an idle time you can
+set.
 
 **STICK TEST** reads the strip in the head. It measures as soon as the screen opens, looks
 once a second for a stick going in and reads it by itself when one does, and says what the

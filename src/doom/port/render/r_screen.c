@@ -63,6 +63,9 @@ int R_ScreenDraw(int id, const scr_win_t *win, void (*draw)(void), scr_win_t *bo
     }
     fe.flags |= FE_HASHED;
 
+    // A screen narrow enough for the glass goes across unsqueezed; see
+    // pump_raw_window. Asked once, around every piece of this screen.
+    pump_raw_window(win->x0, win->x1, win->y0, win->y1);
     // each run of dirty groups is one window of the pump
     for (g = 0; g < GROUPS; g = e + 1) {
         e = g;
@@ -73,6 +76,7 @@ int R_ScreenDraw(int id, const scr_win_t *win, void (*draw)(void), scr_win_t *bo
         R_BandCompose(8 * g > win->x0 ? 8 * g : win->x0, 8 * e + 7 < win->x1 ? 8 * e + 7 : win->x1,
                       win->y0, win->y0, win->y1 - win->y0 + 1, draw);
     }
+    pump_raw_off();
     return 1;
 }
 

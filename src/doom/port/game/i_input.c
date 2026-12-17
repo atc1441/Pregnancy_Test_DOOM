@@ -6,6 +6,8 @@
 
 #include "i_input.h"
 
+#include <string.h>
+
 #include "board.h"
 #include "pad.h"
 #include "platform.h"
@@ -17,6 +19,8 @@
 #include "m_controls.h"
 #include "m_menu.h"
 #include "m_random.h"
+#include "r_state.h"
+#include "r_strip.h"
 
 // d_loop.c: a ticcmd is built after this I_StartTic
 boolean D_WillBuildTic(void);
@@ -68,7 +72,6 @@ static uint8_t pad_dial;  // the dial is past PAD_DIAL_STEP and has not come bac
 // taken off the tap slots: release_key already asks own[] about every key, so the resolver
 // needs no second place to keep it and the fixed core no byte for one.
 #define OWN_STICK (sizeof(own) - 1u)
-static uint8_t stick_was;  // 0 the head has not been read yet, 1 empty, 2 a stick in it
 
 _Static_assert(PAD_FIRE == BT_ATTACK && PAD_USE == BT_USE, "pad bits are ticcmd buttons");
 
@@ -242,35 +245,37 @@ static void pad_tic(int ctx)
         tap(next_weapon(w));
 }
 
-// The reader head in one tic. Pushing a stick in is a shot: the head is a switch, so it
-// behaves like the FIRE button and not like a tap -- the trigger stays down while the stick
-// stays in, and comes up when it is pulled out. Like that button it taps USE once as well,
-// which on a meter whose other inputs are six glass cells is the difference between playing
-// and standing in front of the first door.
+// The reader head in one tic. A stick in the head is a held trigger: the head is a switch,
+// so it behaves like the FIRE button and not like a tap -- down while the stick is in, up
+// when it is pulled out. Like that button it taps USE once on the way down, which on a
+// meter whose other inputs are six glass cells is the difference between playing and
+// standing in front of the first door.
+//
+// What this follows is the level, not the edge, and that is the whole point. An earlier
+// version fired on the insertion and treated a stick already in the head as no insertion,
+// so that the title screen would not take a shot. It also meant the ordinary way round --
+// put the strip in, then start a game -- never fired at all, and neither did a strip pushed
+// in while the menu or a demo was up, because by the time play began the head had long been
+// written down as full. Reading the level instead costs nothing and cannot lose the moment:
+// the trigger is down whenever there is a stick in the head and a level to shoot at.
 //
 // The state is debounced in the platform (10 ms, plat_stick_in), so a tic only reads a
-// level, exactly as it does for the buttons. A stick already in the head when the game
-// starts is not an insertion, or the meter would fire a shot at the title screen.
+// level, exactly as it does for the buttons.
 static void stick_tic(int ctx)
 {
-    uint8_t in = plat_stick_in() ? 2u : 1u;
-    if (in == stick_was || !stick_was) {
-        stick_was = in;  // the head as the game finds it is not an insertion
+    int want = plat_stick_in() && ctx == II_GAME && !demoplayback &&
+               gamestate == GS_LEVEL;
+    if (want == (own[OWN_STICK] != 0))
         return;
-    }
-    stick_was = in;
-    if (in == 1u) {
+    if (want) {
+        own[OWN_STICK] = KEY_FIRE;
+        post(ev_keydown, KEY_FIRE);
+        tap(KEY_USE);
+    } else {
         int k = own[OWN_STICK];
         own[OWN_STICK] = 0;
-        if (k)
-            release_key(k);
-        return;
+        release_key(k);
     }
-    if (ctx != II_GAME || demoplayback)
-        return;
-    post(ev_keydown, KEY_FIRE);
-    own[OWN_STICK] = KEY_FIRE;
-    tap(KEY_USE);
 }
 
 // A monster the player killed with the test in the head. The meter is the trigger, so it
@@ -282,16 +287,121 @@ static void stick_tic(int ctx)
 // from the glass button gets no result, and the same shot with the stick in does. The
 // result goes out as a message like any other, which also means the game's Messages setting
 // switches it off along with the rest.
+// How long a result stands on the glass, and how long it takes to get there.
+#define NOTE_MS 2500u
+#define NOTE_GROW 500u
+
+static const char *note;      // the word the result comes down to, NULL for none
+static const char *note_top;  // the line above it, NULL when there is none
+static uint32_t note_until;
+
 void II_StickKill(struct player_s *p)
 {
-    static const char *const verdict[2][2] = {
+    // Three wordings of the same answer: the engine's message line gets the
+    // sentence, the glass gets it broken in two so it can be drawn large.
+    static const char *const line[2][2] = {
         {"TEST: NICHT SCHWANGER", "TEST: SCHWANGER"},
         {"TEST: NOT PREGNANT", "TEST: PREGNANT"},
     };
+    static const char *const top[2][2] = {
+        {"NICHT", NULL},
+        {"NOT", NULL},
+    };
+    static const char *const word[2] = {"SCHWANGER", "PREGNANT"};
+    int l, r;
     if (!own[OWN_STICK] || (player_t *)p != &players[consoleplayer])
         return;
-    players[consoleplayer].message =
-        (char *)verdict[board_set.lang ? 1 : 0][M_Random() < 128 ? 0 : 1];
+    l = board_set.lang ? 1 : 0;
+    r = M_Random() < 128 ? 0 : 1;
+    players[consoleplayer].message = (char *)line[l][r];
+    note_top = top[l][r];
+    note = word[l];
+    note_until = plat_ms() + NOTE_MS;
+}
+
+// The result goes into the strip the renderer is about to send, not on top of
+// the finished frame. Drawn on top it flickered, about twenty times a second:
+// the renderer pumps the whole 3D view every frame, so the words were wiped
+// and put back once per frame. Drawn into the strip they are part of the
+// picture and nothing comes after them.
+//
+// A strip buffer is viewwidth columns of R_VIEWH rows of palette index,
+// stretched to 240x150 on the glass -- three glass pixels to a column at the
+// 80 columns this runs at, one to a row. So a character wants three rows for
+// every column of width, and the 8x8 font is sampled rather than stepped:
+// cw columns and cw*3 rows each, which is also what lets the words grow.
+#define FLASH_INK 4  // white in Doom's palette
+#define FLASH_BG 0   // black
+#define FLASH_PAD 4  // rows of band above and below the words
+
+static int flash_len(const char *s)
+{
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+static void flash_line(uint8_t *buf, int x0, int n, const char *s,
+                       int cw, int ch, int y)
+{
+    extern const uint8_t font8x8[95][8];
+    int len = flash_len(s);
+    int left = (viewwidth - len * cw) / 2;
+    int x;
+    for (x = x0; x < x0 + n; x++) {
+        const uint8_t *g;
+        uint8_t *col;
+        unsigned c;
+        int i, fx, r;
+        if (x < left)
+            continue;
+        i = (x - left) / cw;
+        if (i >= len)
+            continue;
+        c = (unsigned char)s[i];
+        g = font8x8[(c < 32u || c > 126u ? '?' : c) - 32u];
+        fx = ((x - left) % cw) * 8 / cw;
+        col = buf + (x - x0) * R_VIEWH;
+        for (r = 0; r < ch; r++)
+            if (g[r * 8 / ch] & (0x80u >> fx))
+                col[y + r] = FLASH_INK;
+    }
+}
+
+void II_StickStrip(uint8_t *buf, int x0, int n)
+{
+    uint32_t in;
+    int cw, ch, gap, h, y, len, x;
+    if (!note)
+        return;
+    in = plat_ms() - (note_until - NOTE_MS);
+    if (in >= NOTE_MS) {
+        note = NULL;
+        return;
+    }
+    cw = 2 + (int)(in * 7u / NOTE_GROW);
+    if (cw > 8)
+        cw = 8;
+    len = flash_len(note);
+    if (note_top && flash_len(note_top) > len)
+        len = flash_len(note_top);
+    while (cw > 1 && len * cw > viewwidth)
+        cw--;
+    ch = cw * 3;
+    gap = ch / 3;
+    h = note_top ? ch + gap + ch : ch;
+    y = R_VIEWH / 2 - h / 2;
+    // the band first, over the full width, then the words on it
+    for (x = 0; x < n; x++)
+        memset(buf + x * R_VIEWH + y - FLASH_PAD, FLASH_BG,
+               (unsigned)(h + 2 * FLASH_PAD));
+    if (note_top) {
+        flash_line(buf, x0, n, note_top, cw, ch, y);
+        flash_line(buf, x0, n, note, cw, ch, y + ch + gap);
+    } else {
+        flash_line(buf, x0, n, note, cw, ch, y);
+    }
 }
 
 // Edges of the buttons in mask to the state in now
