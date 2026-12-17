@@ -42,6 +42,14 @@ for 2 seconds, and the next extends it again.
 **With no magic the bootloader stays forever**, at 230400. That is the safe state: once
 you have erased (command 1 takes the magic with it), you can take as long as you like.
 
+That safe state is only reached when the erase *finishes*. It clears the application
+first and the magic last, so an erase abandoned part way leaves the magic standing over
+an empty application -- measured here as `app 0x08003000: ffffffff` with
+`magic 0x0807FFF0: 21436587` still set. The bootloader then jumps into nothing and
+crashes, so neither it nor the running firmware's knock handler answers, and the only way
+back in is the 100 ms window after a reset or a power cycle. It is recoverable, but it is
+the one state worth not entering: wait the erase out rather than cutting it short.
+
 ## Frame format
 
 The same shape as IEC 60870-5 FT1.2, with its own contents.

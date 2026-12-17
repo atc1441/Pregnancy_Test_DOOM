@@ -21,6 +21,7 @@ docs/uart-control.md.
 """
 
 import argparse
+import datetime
 import os
 import struct
 import sys
@@ -31,7 +32,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from uartflash import SerialLink  # noqa: E402
 
-HELLO, READ, WRITE, SET_GET, SET_PUT, SET_SAVE, BOOT = range(0x40, 0x47)
+HELLO, READ, WRITE, SET_GET, SET_PUT, SET_SAVE, BOOT, TIME = range(0x40, 0x48)
+
+# The firmware counts seconds from 2000-01-01 00:00, local time.
+EPOCH = datetime.datetime(2000, 1, 1)
 
 # board_set_t from src/board/board.h, in order. Keep the two in step.
 SETTINGS = (
@@ -167,6 +171,39 @@ def cmd_save(c, a):
     return 0 if rep and rep[0] else 1
 
 
+def set_clock(c, when=None):
+    """Put a time on the device's RTC and read back what stuck.
+
+    Used by the flasher as well: a freshly flashed device comes up with a
+    clock nobody has set, and the host doing the flashing knows the time.
+    """
+    when = when or datetime.datetime.now()
+    secs = int((when - EPOCH).total_seconds())
+    if secs < 0:
+        raise SystemExit("the firmware counts from 2000; %s is before that" % when)
+    rep = c.talk(TIME, struct.pack("<I", secs), timeout=2.0)
+    if rep is None or len(rep) < 5:
+        return None
+    got = EPOCH + datetime.timedelta(seconds=int.from_bytes(rep[:4], "little"))
+    return got, bool(rep[4])
+
+
+def cmd_time(c, a):
+    if a.show:
+        rep = need(c.talk(TIME), "time")
+        got = EPOCH + datetime.timedelta(seconds=int.from_bytes(rep[:4], "little"))
+        print("%s  (%s)" % (got.strftime("%Y-%m-%d %H:%M:%S"),
+                            "running" if rep[4] else "not set"))
+        return 0
+    r = set_clock(c)
+    if r is None:
+        raise SystemExit("no answer to time -- is the game running?")
+    got, valid = r
+    print("clock set to %s%s" % (got.strftime("%Y-%m-%d %H:%M:%S"),
+                                 "" if valid else " (the device says it is not running)"))
+    return 0
+
+
 def cmd_boot(c, a):
     c.talk(BOOT, timeout=0.3)
     print("restarted. The bootloader's window is open for about 100 ms, so a "
@@ -189,6 +226,9 @@ def main(argv=None):
     q = sub.add_parser("set"); q.add_argument("name")
     q.add_argument("value", type=lambda s: int(s, 0))
     sub.add_parser("save")
+    q = sub.add_parser("time")
+    q.add_argument("--show", action="store_true",
+                   help="only read the clock, do not set it")
     sub.add_parser("boot")
     a = p.parse_args(argv)
     link = SerialLink(a.port, a.baud)

@@ -35,6 +35,7 @@ and the bootloader ignores these.
 | 0x44 | settings put | off(1) + bytes | off(1) + how many landed |
 | 0x45 | settings save | -- | 1 on success |
 | 0x46 | boot | -- | nothing; restarts into the bootloader's window |
+| 0x47 | time | secs(4), or nothing to only read | secs(4), running(1) |
 
 ## What it will and will not touch
 
@@ -70,6 +71,8 @@ python -I src/tools/uartctl.py --port COM3 write 0x20000000 deadbeef
 python -I src/tools/uartctl.py --port COM3 settings
 python -I src/tools/uartctl.py --port COM3 set bl_pct 80
 python -I src/tools/uartctl.py --port COM3 save
+python -I src/tools/uartctl.py --port COM3 time          # set it from this machine
+python -I src/tools/uartctl.py --port COM3 time --show   # only read it
 python -I src/tools/uartctl.py --port COM3 boot
 ```
 
@@ -83,6 +86,19 @@ It needs no device.
 The firmware mirrors its own log on this line, so an answer can arrive with log text
 around it. The tool looks for its frame inside what came back instead of assuming the
 reply starts at the first byte.
+
+## The clock
+
+Seconds since 2000-01-01 00:00, local time, which is how the firmware counts.
+`board_rtc_set` does the work rather than the registers being written directly: the RTC
+wants its backup domain unlocked, a configuration window entered and the write waited out,
+and getting that wrong from outside stops the clock instead of merely setting it wrong.
+
+`uartflash.py app --go` sets it by itself once the firmware is up, because a device that
+has only ever been flashed shows `--:--` and the machine doing the flashing knows the
+time. It is a convenience and not part of the flash: if the firmware does not answer, the
+flasher says so and still reports success, because the firmware really is on the device.
+`--no-clock` skips it.
 
 ## Getting back to the bootloader
 

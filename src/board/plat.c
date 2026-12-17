@@ -14,8 +14,11 @@
 #define Y0 1309
 #define Y1 2734
 
+/* The last two are language and backlight. English is the default: the device
+   is read by people who did not build it, and the project is written in
+   English throughout. German is one tap away in the settings. */
 board_set_t board_set = {X0, X1, Y0, Y1, 0, 0, 5, 1, 2400u, 0, {0, 0, 0, 0, 0, 0, 0},
-                         0, 100};
+                         1, 100};
 static int cal_x0 = X0, cal_x1 = X1, cal_y0 = Y0, cal_y1 = Y1;
 
 void board_touch_apply(void)
@@ -1176,7 +1179,7 @@ void plat_init(void)
         board_set.bl_pct = 100;
         board_touch_apply();
     } else if (board_set_load(&board_set, BOARD_SET_V3_SIZE, 3) == 0) {
-        board_set.lang = 0;
+        board_set.lang = 1;     /* settings from before there was a language */
         board_set.bl_pct = 100;
         board_touch_apply();
     }

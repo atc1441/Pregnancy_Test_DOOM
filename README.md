@@ -94,7 +94,17 @@ time you can set.
 | SENSOR | measure the optical strip reader, or calibrate it on an empty head |
 
 Settings are kept in flash and survive a firmware update. Every string exists in both
-languages.
+languages; a device that has never been set up starts in English.
+
+The strip reader needs a baseline from an empty head before it can read anything, and
+without one it is not asked to guess. A device that has never been calibrated takes that
+baseline at the first start, and only then asks whether the head was empty. That order
+looks backwards and is not: the presence check drives the beam from the calibrated working
+point, so before there is a calibration it falls back to a default and reads an empty head
+as 614 against a threshold of 860 -- a strip that is not there. After calibrating, the same
+reading means something, and if it turns out a strip was in the head the baseline has the
+strip baked into it and is thrown away rather than kept. A wrong zero is worse than none:
+it makes every later reading plausible and wrong.
 
 ## Numbers
 

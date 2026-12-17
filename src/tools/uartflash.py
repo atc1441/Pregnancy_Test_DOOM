@@ -290,7 +290,7 @@ class Boot:
                 self.drain()
 
     # -- building blocks -------------------------------------------------------
-    def erase(self, timeout=25.0):
+    def erase(self, timeout=60.0):
         """Erase pages 6..255 and wait for it to finish.
 
         Command 1 answers 0x90 at once and only then starts erasing a quarter
@@ -301,7 +301,15 @@ class Boot:
         "no answer to command 2" was.
 
         So wait for frame 4, not for silence -- which is what talk() with a
-        `want` now does for every such command."""
+        `want` now does for every such command.
+
+        The wait is generous because giving up early is far worse than waiting.
+        Erasing clears the application before it clears the magic at the very
+        end, so a run abandoned in the middle leaves the magic standing over an
+        empty application: the bootloader jumps into nothing, crashes, and
+        neither it nor the knock handler answers any more. The device is then
+        reachable only through the 100 ms window after a reset. Measured here
+        at 25 s once, which is why that is no longer the limit."""
         self.talk(1, timeout=timeout, want=4)
 
     def read_mem(self, addr, n):
@@ -424,6 +432,40 @@ def _bar(done, total):
     print("  %7d / %d" % (done, total))
 
 
+def _set_clock(b, a):
+    """Set the device's clock once the firmware it was just given is running.
+
+    A device that has only ever been flashed has a clock nobody set, and it
+    shows on the start screen as --:--. The host doing the flashing knows the
+    time, so there is no reason to leave it unset. This talks to the firmware,
+    not the bootloader, so it waits for the firmware to come up first.
+
+    It is a convenience, not part of the flash: if it does not work, the
+    firmware is still correctly on the device, so this reports and returns
+    rather than failing the command.
+    """
+    if a.no_clock:
+        return
+    import uartctl
+    deadline = time.time() + 6.0
+    ctl = uartctl.Ctl(b.link)
+    while time.time() < deadline:
+        try:
+            r = uartctl.set_clock(ctl)
+        except Exception as e:                      # noqa: BLE001
+            print("  clock not set: %s" % e)
+            return
+        if r is not None:
+            got, valid = r
+            print("  clock set to %s%s"
+                  % (got.strftime("%Y-%m-%d %H:%M:%S"),
+                     "" if valid else " (the device says it is not running)"))
+            return
+        time.sleep(0.3)
+    print("  clock not set: the firmware did not answer in time "
+          "(--no-clock skips this)")
+
+
 def cmd_app(b, a):
     base = int(a.base, 0)
     data = open(a.file, "rb").read()
@@ -459,6 +501,7 @@ def cmd_app(b, a):
     if a.go:
         b.go()
         print("started")
+        _set_clock(b, a)
     return 0
 
 
@@ -631,6 +674,8 @@ def main():
     sub.add_parser("erase")
     p = sub.add_parser("app"); p.add_argument("file")
     p.add_argument("--base", default=hex(APP_BASE)); p.add_argument("--go", action="store_true")
+    p.add_argument("--no-clock", action="store_true",
+                   help="do not set the device's clock after starting it")
     p.add_argument("--force", action="store_true")
     p = sub.add_parser("blob"); p.add_argument("file")
     p.add_argument("--full-verify", action="store_true")

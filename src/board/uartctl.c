@@ -52,6 +52,7 @@ enum {
     UC_SET_PUT = 0x44, /* off(1) + bytes          -> off(1) + how many landed */
     UC_SET_SAVE = 0x45,/* -> 1 on success         (writes settings to flash) */
     UC_BOOT = 0x46,    /* -> nothing; restarts into the bootloader's window */
+    UC_TIME = 0x47,    /* secs(4) or nothing -> secs(4), valid(1) */
 };
 
 #define UC_MAXDATA 72          /* the largest payload taken in */
@@ -200,6 +201,23 @@ static void do_cmd(void)
                                           BOARD_SET_VERSION) == 0);
         reply(UC_SET_SAVE, out, 1);
         break;
+    case UC_TIME: {
+        /* With four bytes it sets the clock, without them it only reads it.
+           Going through board_rtc_set rather than the registers matters: the
+           RTC wants its backup domain unlocked, a configuration window
+           entered and the write waited out, and getting that sequence wrong
+           from outside leaves the clock stopped rather than wrong. */
+        uint32_t secs;
+        if (uc_len >= 4) {
+            memcpy(&secs, uc_buf, 4);
+            board_rtc_set(secs);
+        }
+        secs = board_rtc_get();
+        memcpy(out, &secs, 4);
+        out[4] = (uint8_t)board_rtc_valid();
+        reply(UC_TIME, out, 5);
+        break;
+    }
     case UC_BOOT:
         reply(UC_BOOT, (const uint8_t *)"", 0);
         board_restart();
@@ -234,7 +252,7 @@ void board_uart_rx(uint8_t c)
         uc_cmd = c;
         uc_n = 0;
         /* Only our own numbers; a bootloader frame is not ours to answer. */
-        uc_state = (c >= UC_HELLO && c <= UC_BOOT && uc_len <= UC_MAXDATA)
+        uc_state = (c >= UC_HELLO && c <= UC_TIME && uc_len <= UC_MAXDATA)
                  ? (uc_len ? 7u : 8u) : 0u;
         break;
     case 7:

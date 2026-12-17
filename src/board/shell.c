@@ -1413,6 +1413,46 @@ void bank_splash(void)
        every start. */
     stick_was = board_stick_present();
     stick_t = plat_ms();
+    /* An uncalibrated reader measures nothing anybody should trust, and the
+       baseline it needs is exactly what an empty head gives -- the state the
+       device is in at almost every first start. So take it rather than wait
+       to be asked.
+
+       The order matters, and the obvious order is wrong. Asking "is the head
+       empty?" first looks right and is not: board_stick_present drives the
+       beam from the calibrated working point, and before calibration there
+       is none, so it falls back to 2400 and reads an empty head as about 614
+       against a threshold of 860 -- a strip that is not there. Measured on
+       this device; it is why this ran only when settings happened to survive
+       and never on a freshly flashed one.
+
+       So calibrate first, then ask. After calibrating the reading means
+       something, and if it says a strip was in the head all along, the
+       baseline has the strip baked into it and is thrown away rather than
+       kept: a wrong zero makes every later reading plausible and wrong. */
+    if (!board_set.opt_ok) {
+        int16_t v[7] = {0, 0, 0, 0, 0, 0, 0};
+        home_say(T(T_CALIBRATE), LCD_INK);
+        if (!opt_calibrate(v)) {
+            home_fail(T(T_FAILED));
+        } else if (board_stick_present()) {
+            /* Calibrated against a strip. Undo it and say what to do. */
+            board_set.opt_ok = 0;
+            board_set_save(&board_set, sizeof board_set, BOARD_SET_VERSION);
+            home_fail(T(T_HEADEMPTY));
+        } else {
+            home_say(T(T_CALIBRATED), LCD_INK);
+            stick_was = 0;
+        }
+        board_beep(2600u, 40u);
+        /* Let it be read, then put the screen back the way it was. */
+        {
+            uint32_t t = plat_ms();
+            while (plat_ms() - t < 1200u)
+                plat_idle();
+        }
+        menu_draw(sel);
+    }
     for (;;) {
         int tx = 0, ty = 0, now_touch;
         board_idle_check();        /* idle time up? then power off */
