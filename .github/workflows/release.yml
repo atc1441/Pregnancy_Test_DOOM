@@ -73,9 +73,10 @@ jobs:
           mkdir -p "$out/firmware" "$out/tools" "$out/docs"
           cp build/doom.bin build/doom.hex build/doom.elf build/doomblob.bin "$out/firmware/"
           cp src/tools/uartflash.py src/tools/uartdump.py src/tools/bootsim.py \
-             src/tools/flash.py src/tools/loadblob.py "$out/tools/"
+             src/tools/flash.py src/tools/loadblob.py src/tools/shot.py "$out/tools/"
           cp docs/flashing.md docs/hardware.md docs/uart-bootloader.md \
              docs/internals.md "$out/docs/"
+          cp -r docs/img "$out/docs/img"
           cp README.md COPYING VERSION "$out/"
           cat > "$out/SOURCE.txt" <<EOF
           This build came from

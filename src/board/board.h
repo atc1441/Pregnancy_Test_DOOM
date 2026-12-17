@@ -138,14 +138,22 @@ void board_mbox_init(void);
 /* Returns 1 when a finished load asked for a reboot. */
 int board_mbox_poll(void);
 void board_touch_raw(uint32_t *x, uint32_t *y);
+/* Where the finger is in screen pixels, 0 when the glass is at rest. For
+   screens whose buttons are their own hit boxes instead of the game's pad. */
+int board_touch_xy(int *sx, int *sy);
 uint32_t board_opt_pa6(void);
 /* Working point of the strip reader: DAC1 on PA4, DAC2 on PA5. */
 void board_dac1(uint16_t v);
 void board_dac2(uint16_t v);
 void board_opt_dac_sweep(void);
 /* Response of all seven channels (5 zones, step channel, presence) at the
-   given working point, measured with the drift taken out. */
-void board_opt_read(uint16_t dac1, int16_t out[7]);
+   given working point, measured with the drift taken out. It averages
+   BOARD_OPT_PASSES passes and takes seconds; step, when given, is called
+   after each with the count so far, so a screen can show how far along it
+   is. */
+#define BOARD_OPT_PASSES 6u
+void board_opt_read(uint16_t dac1, int16_t out[7],
+                    void (*step)(unsigned done, unsigned total));
 /* Finds and returns the working point at which PA6 sits at a quarter of the
    internal reference while idle. */
 uint16_t board_opt_find_dac1(uint16_t *pa6_out, uint16_t *vref_out);
@@ -166,6 +174,9 @@ typedef struct {
     uint16_t zone_lo[5];
     int present;
 } board_opt_t;
+/* Whether a stick is in the head, and nothing else. Cheap enough to ask once
+   a second; board_opt_scan is the one that costs. */
+int board_stick_present(void);
 void board_opt_sweep(void);
 void board_opt_scan(board_opt_t *o);
 int lcd_is_up(void);

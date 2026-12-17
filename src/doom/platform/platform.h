@@ -66,6 +66,17 @@ uint32_t plat_buttons(void);
 #define EV_PRESS 0x80
 int plat_event(void);
 
+// ---- Reader head as a trigger ----
+// The optical head of the meter tells whether a test stick is in it. Armed, the platform
+// keeps the head's presence pair driven and samples it in the SysTick interrupt, so the
+// state is a level a tic can read, debounced within 10 ms. Unarmed the head is idle and
+// plat_stick_in() stays false -- a single reading costs a settle (board_stick_present, for
+// the shell's test screen) and is far too expensive to repeat at this rate. Arm it once the
+// game owns the device.
+void plat_stick_arm(int on);
+// True while a stick is in the head, debounced. Meaningful only while armed.
+int plat_stick_in(void);
+
 // ---- PC speaker ----
 // One channel of DMX PC-speaker tone bytes (DP lump bodies without their 4-byte header),
 // stepped at 140 Hz by the SysTick interrupt. Tone 0 is silence.

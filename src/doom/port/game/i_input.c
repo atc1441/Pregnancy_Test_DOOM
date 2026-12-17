@@ -6,6 +6,7 @@
 
 #include "i_input.h"
 
+#include "board.h"
 #include "pad.h"
 #include "platform.h"
 
@@ -15,6 +16,7 @@
 #include "doomstat.h"
 #include "m_controls.h"
 #include "m_menu.h"
+#include "m_random.h"
 
 // d_loop.c: a ticcmd is built after this I_StartTic
 boolean D_WillBuildTic(void);
@@ -62,6 +64,12 @@ static uint8_t pad_dir;   // arrow key of the held flick, 0 none
 static uint8_t pad_rep;   // tics to its next tap, 0 waits for a new flick
 static uint8_t pad_dial;  // the dial is past PAD_DIAL_STEP and has not come back yet
 
+// The reader head as a trigger, see II_Tic. It holds its key in the last slot of own[],
+// taken off the tap slots: release_key already asks own[] about every key, so the resolver
+// needs no second place to keep it and the fixed core no byte for one.
+#define OWN_STICK (sizeof(own) - 1u)
+static uint8_t stick_was;  // 0 the head has not been read yet, 1 empty, 2 a stick in it
+
 _Static_assert(PAD_FIRE == BT_ATTACK && PAD_USE == BT_USE, "pad bits are ticcmd buttons");
 
 static void post(evtype_t type, int key)
@@ -82,7 +90,7 @@ static void release_key(int k)
 static void tap(int k)
 {
     post(ev_keydown, k);
-    for (unsigned i = BTN_COUNT; i < sizeof(own); i++)
+    for (unsigned i = BTN_COUNT; i < OWN_STICK; i++)
         if (!own[i]) {
             own[i] = (uint8_t)k;
             return;
@@ -234,6 +242,58 @@ static void pad_tic(int ctx)
         tap(next_weapon(w));
 }
 
+// The reader head in one tic. Pushing a stick in is a shot: the head is a switch, so it
+// behaves like the FIRE button and not like a tap -- the trigger stays down while the stick
+// stays in, and comes up when it is pulled out. Like that button it taps USE once as well,
+// which on a meter whose other inputs are six glass cells is the difference between playing
+// and standing in front of the first door.
+//
+// The state is debounced in the platform (10 ms, plat_stick_in), so a tic only reads a
+// level, exactly as it does for the buttons. A stick already in the head when the game
+// starts is not an insertion, or the meter would fire a shot at the title screen.
+static void stick_tic(int ctx)
+{
+    uint8_t in = plat_stick_in() ? 2u : 1u;
+    if (in == stick_was || !stick_was) {
+        stick_was = in;  // the head as the game finds it is not an insertion
+        return;
+    }
+    stick_was = in;
+    if (in == 1u) {
+        int k = own[OWN_STICK];
+        own[OWN_STICK] = 0;
+        if (k)
+            release_key(k);
+        return;
+    }
+    if (ctx != II_GAME || demoplayback)
+        return;
+    post(ev_keydown, KEY_FIRE);
+    own[OWN_STICK] = KEY_FIRE;
+    tap(KEY_USE);
+}
+
+// A monster the player killed with the test in the head. The meter is the trigger, so it
+// answers the only way a pregnancy test can -- and which answer it gives is nobody's
+// business but M_Random's. Not P_Random's: that one drives the play simulation, and a line
+// of HUD text drawn from it would pull every recorded demo out of step.
+//
+// own[OWN_STICK] is the test: it holds KEY_FIRE only while the stick does, so a kill shot
+// from the glass button gets no result, and the same shot with the stick in does. The
+// result goes out as a message like any other, which also means the game's Messages setting
+// switches it off along with the rest.
+void II_StickKill(struct player_s *p)
+{
+    static const char *const verdict[2][2] = {
+        {"TEST: NICHT SCHWANGER", "TEST: SCHWANGER"},
+        {"TEST: NOT PREGNANT", "TEST: PREGNANT"},
+    };
+    if (!own[OWN_STICK] || (player_t *)p != &players[consoleplayer])
+        return;
+    players[consoleplayer].message =
+        (char *)verdict[board_set.lang ? 1 : 0][M_Random() < 128 ? 0 : 1];
+}
+
 // Edges of the buttons in mask to the state in now
 static void sync(unsigned mask, uint32_t now, int ctx)
 {
@@ -244,6 +304,10 @@ static void sync(unsigned mask, uint32_t now, int ctx)
 
 void II_Configure(const uint8_t *m, int fl, int always_run)
 {
+    // From here on the game owns the head, so it may stay armed: nothing else in the game
+    // measures a strip, and the poll is only worth its microseconds while the pair is
+    // driven. plat_power_off lets go of it again.
+    plat_stick_arm(1);
     map = m;
     flip = fl ? BTN_HOLD ^ BTN_VA : 0;
     key_speed = always_run ? 256 : KEY_RSHIFT;
@@ -253,7 +317,7 @@ void II_Tic(int ctx)
 {
     if (!map)
         II_Configure(ii_presets[0], 0, 1);
-    for (unsigned i = BTN_COUNT; i < sizeof(own); i++) {
+    for (unsigned i = BTN_COUNT; i < OWN_STICK; i++) {
         int k = own[i];
         own[i] = 0;
         if (k)
@@ -280,6 +344,7 @@ void II_Tic(int ctx)
         }
     }
     pad_tic(ctx);
+    stick_tic(ctx);
 }
 
 void I_InputTic(void)

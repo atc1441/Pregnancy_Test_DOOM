@@ -43,6 +43,14 @@ static uint32_t touch_x, touch_y;
 static uint32_t idle_t;      /* plat_ms of the last input */
 static uint32_t idle_x, idle_y;
 static uint8_t idle_n;
+/* The rest reading of the glass: a few samples thrown away, then eight
+   averaged. The first conversion after the ADC comes up reads far too low on
+   the x axis -- 40 against the 1935 of every sample after it -- and that one
+   outlier pulled the average 240 counts off, which ate most of the 300-count
+   dead zone that tells a press from a rest. */
+#define IDLE_WARM  4u
+#define IDLE_AVG   8u
+#define IDLE_READY (IDLE_WARM + IDLE_AVG)
 
 static uint8_t snd_vol = SND_HIGH;
 static uint8_t snd_buf[SND_MAX];
@@ -147,15 +155,26 @@ static int scale(int raw, int a0, int a1, int span)
 #define PILL_GROW   16   /* MENU, on every side */
 #define PAD_GROW     8   /* how far past its edge the pad still listens */
 
+/* Is this reading a press at all? Far enough from the idle baseline and
+   inside the plausible window. It was spelled out in three places that all
+   had to agree; now there is one. Says nothing about where the press landed,
+   which is the point -- the backlight cares that the glass was touched, not
+   whether the touch hit a button. */
+static int touch_is_press(uint32_t x, uint32_t y)
+{
+    if (x < 200u || x > 4000u || y < 200u || y > 4000u)
+        return 0;
+    return x + 300u <= idle_x || x >= idle_x + 300u
+        || y + 300u <= idle_y || y >= idle_y + 300u;
+}
+
 static uint32_t zone_of(uint32_t x, uint32_t y)
 {
     int px, py, sx, sy, i;
     int px0 = SCR_W, py0 = SCR_H, px1 = 0, py1 = 0;
-    if (idle_n < 8u)
+    if (idle_n < IDLE_READY)
         return 0;
-    if (x + 300u > idle_x && x < idle_x + 300u && y + 300u > idle_y && y < idle_y + 300u)
-        return 0;
-    if (x < 200u || x > 4000u || y < 200u || y > 4000u)
+    if (!touch_is_press(x, y))
         return 0;
     px = scale((int)y, cal_y0, cal_y1, SCR_H - 1);
     py = scale((int)x, cal_x0, cal_x1, SCR_W - 1);
@@ -235,14 +254,23 @@ int board_key_down(void)
 static void touch_sample(void)
 {
     uint32_t x, y, bits;
+    /* Not before the ADC is on. adc_read answers 0 until then, and the first
+       eight samples are what becomes the idle baseline -- SysTick beats
+       adc_init by far more than eighty milliseconds, so the baseline latched
+       at 0,0 and stayed there. Against a zero baseline every reading looks
+       far from rest, which is the same as having no rest reading at all. */
+    if (!(ADC1_CR2 & 1u))
+        return;
     touch_read(&x, &y);
-    if (idle_n < 8u) {
-        idle_x += x;
-        idle_y += y;
+    if (idle_n < IDLE_READY) {
         idle_n++;
-        if (idle_n == 8u) {
-            idle_x /= 8u;
-            idle_y /= 8u;
+        if (idle_n > IDLE_WARM) {
+            idle_x += x;
+            idle_y += y;
+            if (idle_n == IDLE_READY) {
+                idle_x /= IDLE_AVG;
+                idle_y /= IDLE_AVG;
+            }
         }
         return;
     }
@@ -252,7 +280,11 @@ static void touch_sample(void)
        board_doom_keys is exactly the "the game owns the glass" flag. */
     if (board_doom_keys && board_key_down())
         bits |= BTN_BIT(BTN_LIGHT);
-    if (bits || board_key_down())
+    /* Any press counts as input. Asking zone_of instead left the glass dark
+       everywhere but on a button: the game picture above the bar is a press
+       that belongs to no zone, so the backlight stayed dimmed under a finger
+       that was plainly there. */
+    if (bits || board_key_down() || touch_is_press(x, y))
         idle_t = plat_ms();
     if (bits == last_raw) {
         if (raw_cnt < 3u)
@@ -282,9 +314,7 @@ int board_touch_point(uint32_t *ox, uint32_t *oy, uint32_t timeout_ms)
         uint32_t x, y;
         iwdg_kick();
         touch_read(&x, &y);
-        if (x < 200u || x > 4000u || y < 200u || y > 4000u
-            || (x + 300u > idle_x && x < idle_x + 300u
-                && y + 300u > idle_y && y < idle_y + 300u)) {
+        if (!touch_is_press(x, y)) {
             if (n >= 8u)
                 break;              /* released, the measurement stands */
             n = sx = sy = 0;
@@ -305,15 +335,40 @@ int board_touch_point(uint32_t *ox, uint32_t *oy, uint32_t timeout_ms)
     return 1;
 }
 
+/* Where the finger is, in screen pixels, or 0 when the glass is at rest.
+
+   The menu buttons are their own hit boxes and do not go through the key
+   zones in zone_of at all: those rectangles belong to the game's pad, and a
+   menu that borrows them can only have as many buttons as the pad has arms.
+   Reads the pair the SysTick sampler already took, with interrupts held off
+   so x and y come from the same sample. */
+int board_touch_xy(int *sx, int *sy)
+{
+    uint32_t x, y, prim;
+    __asm volatile("mrs %0, primask" : "=r"(prim));
+    __asm volatile("cpsid i");
+    x = touch_x;
+    y = touch_y;
+    if (!prim)
+        __asm volatile("cpsie i");
+    if (idle_n < IDLE_READY || !touch_is_press(x, y))
+        return 0;
+    if (sx)
+        *sx = scale((int)x, cal_x0, cal_x1, SCR_W - 1);
+    if (sy)
+        *sy = scale((int)y, cal_y0, cal_y1, SCR_H - 1);
+    return 1;
+}
+
 int board_touch_pressed(void)
 {
     uint32_t x, y;
     if (!idle_n)
         return 0;
     touch_read(&x, &y);
-    if (idle_n < 8u)
+    if (idle_n < IDLE_READY)
         return 0;
-    return (x + 300u < idle_x) || (x > idle_x + 300u) || (y + 300u < idle_y) || (y > idle_y + 300u);
+    return touch_is_press(x, y);
 }
 
 /* ---- The strip reader's two digital-to-analogue converters ----
@@ -478,18 +533,20 @@ void board_backlight(int pct)
     TIM8_CCR4 = (uint32_t)pct * 10u;
 }
 
-/* Dimmer first, then off. After DIM_MS with no input the backlight drops to
-   a quarter, which saves the device's largest draw long before the idle time
-   is up and says, in passing, that it is about to end. A touch resets idle_t
-   and brings it straight back. With no stored state: writing CCR4 costs
-   nothing, and there is not a byte left in the core. */
-#define DIM_MS 30000u
+/* The backlight drops to a quarter for the last seconds before the device
+   puts itself away, as a warning rather than as a saving: half a minute of
+   dimness in the middle of a sitting was read as a fault, and it was not far
+   wrong. With the sleep turned off there is nothing to warn about and the
+   light stays up. A touch resets idle_t and brings it straight back.
+   Nothing is stored: writing CCR4 costs nothing. */
+#define DIM_LEAD 5000u
 
 void board_backlight_idle(void)
 {
     uint32_t idle = board_idle_ms();
+    uint32_t sleep_ms = (uint32_t)board_set.standby_min * 60000u;
     int pct = board_set.bl_pct ? board_set.bl_pct : 100;
-    if (idle > DIM_MS) {
+    if (sleep_ms > DIM_LEAD && idle > sleep_ms - DIM_LEAD) {
         pct /= 4;
         if (pct < 5)
             pct = 5;
@@ -565,10 +622,23 @@ static uint16_t opt_vref(void)
     return v;
 }
 
-/* Response of all seven channels at a given working point. */
-void board_opt_read(uint16_t dac1, int16_t out[7])
+/* Response of all seven channels at a given working point.
+
+   Six passes, averaged. One pass was nowhere near steady enough: with the
+   same strip in the head the line figure of zone 3 wandered by half its own
+   value. The figures divide one zone by its neighbours, so a few percent on
+   the weakest channel comes out multiplied. Each pass costs 0.4 s, and a
+   screen that measures on a button press can spend two and a half seconds.
+   The count lives in board.h, because the screen draws a bar of it. */
+#define OPT_PASSES BOARD_OPT_PASSES
+
+void board_opt_read(uint16_t dac1, int16_t out[7],
+                    void (*step)(unsigned done, unsigned total))
 {
-    unsigned i;
+    int sum[7];
+    unsigned i, pass;
+    for (i = 0; i < 7u; i++)
+        sum[i] = 0;
     pin_cfg(GPIOA, 6u, PIN_ANALOG);
     opt_pwm(1);
     board_dac1(dac1);
@@ -576,21 +646,30 @@ void board_opt_read(uint16_t dac1, int16_t out[7])
     opt_idle();
     pin_set(GPIOC, 10u, 0);
     plat_delay_ms(60);
-    for (i = 0; i < 7u; i++) {
-        uint16_t a, on, b;
-        opt_idle();
-        pin_set(GPIOC, 10u, 0);
-        plat_delay_ms(15);
-        a = opt_avg(6u, 64u);
-        opt_pair_on(i);
-        plat_delay_ms(15);
-        on = opt_avg(6u, 64u);
-        opt_idle();
-        pin_set(GPIOC, 10u, 0);
-        plat_delay_ms(15);
-        b = opt_avg(6u, 64u);
-        out[i] = (int16_t)((int)on - ((int)a + (int)b) / 2);
+    for (pass = 0; pass < OPT_PASSES; pass++) {
+        for (i = 0; i < 7u; i++) {
+            uint16_t a, on, b;
+            opt_idle();
+            pin_set(GPIOC, 10u, 0);
+            plat_delay_ms(15);
+            a = opt_avg(6u, 64u);
+            opt_pair_on(i);
+            plat_delay_ms(15);
+            on = opt_avg(6u, 64u);
+            opt_idle();
+            pin_set(GPIOC, 10u, 0);
+            plat_delay_ms(15);
+            b = opt_avg(6u, 64u);
+            sum[i] += (int)on - ((int)a + (int)b) / 2;
+        }
+        /* Two and a half seconds is long enough that a screen has to say so.
+           Between passes, never inside one: a conversion runs with interrupts
+           masked and wants no company. */
+        if (step)
+            step(pass + 1u, OPT_PASSES);
     }
+    for (i = 0; i < 7u; i++)
+        out[i] = (int16_t)(sum[i] / (int)OPT_PASSES);
     opt_pwm(0);
     board_dac1(0);
     opt_idle();
@@ -665,6 +744,96 @@ void board_opt_sweep(void)
     opt_idle();
 }
 
+/* The presence pair alone: PA7 answers on its own level and not on light, so
+   this needs neither the LED gate nor the working point -- which is why the
+   threshold of 640 was taken in exactly this state. */
+static void stick_drive(void)
+{
+    opt_idle();
+    pin_set(GPIOD, 2u, 0);
+    pin_set(GPIOC, 5u, 0);
+    pin_set(GPIOC, 10u, 0);
+}
+
+/* The head as a trigger, for the game.
+
+   A stick going in is a shot, and a shot has to land within a frame, not
+   within a second. board_stick_present() below drives the pair, waits out its
+   settle and lets go again -- fine once a second, hopeless at the rate a
+   button is polled: the settle alone would eat more of the budget than the
+   renderer gets. So while the game has the head armed the pair stays driven
+   and a poll is nothing but the conversion, about twenty microseconds, cheap
+   enough to sit in SysTick. The LED burns the whole time, which is what a
+   measurement does to it anyway, only for longer.
+
+   Two agreeing samples 5 ms apart decide. An edge is on record 10 ms after it
+   happened: a third of the 30 ms the glass buttons need, and comfortably
+   inside the 28 ms of a game tic, so the stick is never the slow part.
+
+   The two bytes below are all of it, and that is not a stylistic choice: the
+   fixed core had exactly three spare bytes before this, so the sample counter
+   and the divider that a plainer version would want live in bits of these and
+   in SysTick's own touch_div. Bit 0 is the decided state, bit 1 the last
+   sample. Both belong to the interrupt, the only writer while the head is
+   armed, so its read-modify-write cannot be cut in half. */
+#define STICK_IN 1u
+#define STICK_LAST 2u
+
+static volatile uint8_t stick_armed;
+static volatile uint8_t stick_bits;
+
+static void stick_sample(void)
+{
+    unsigned in = adc_read(7u) > 640u ? STICK_IN : 0u;
+    unsigned b = stick_bits;
+    /* The last sample and this one have to agree before the state moves. */
+    if (in == (b & STICK_LAST) / STICK_LAST && in != (b & STICK_IN)) {
+        b ^= STICK_IN;
+        /* A stick is input like any other. Without this the meter dims and
+           goes to standby under a player who is only using the head. */
+        idle_t = plat_ms();
+    }
+    stick_bits = (uint8_t)((b & STICK_IN) | in * STICK_LAST);
+}
+
+void plat_stick_arm(int on)
+{
+    unsigned in;
+    if (!on) {
+        if (stick_armed) {
+            stick_armed = 0;
+            opt_idle();
+        }
+        return;
+    }
+    if (stick_armed)
+        return;
+    stick_drive();
+    opt_wait();
+    /* Seeded from what is in the head right now, so a stick left in from a
+       measurement is not read as an insertion the moment the game starts. */
+    in = adc_quiet(7u) > 640u ? STICK_IN : 0u;
+    stick_bits = (uint8_t)(in | in * STICK_LAST);
+    stick_armed = 1;
+}
+
+int plat_stick_in(void) { return (stick_bits & STICK_IN) != 0u; }
+
+/* Is a stick in the head? One reading, for a screen that asks now and then.
+   A few milliseconds, against the hundred and more a full scan costs now that
+   it sets up the gate and waits out the DAC. */
+int board_stick_present(void)
+{
+    uint16_t pa7;
+    if (stick_armed)
+        return plat_stick_in();
+    stick_drive();
+    opt_wait();
+    pa7 = adc_quiet(7u);
+    opt_idle();
+    return pa7 > 640u;
+}
+
 void board_opt_scan(board_opt_t *o)
 {
     unsigned z;
@@ -675,10 +844,25 @@ void board_opt_scan(board_opt_t *o)
     pin_set(GPIOC, 5u, 0);
     pin_set(GPIOC, 10u, 0);
     opt_wait();
+    /* Presence first, and before the gate goes on: PA7 answers on its own
+       level, not on light, and the 640 above was measured in exactly this
+       state. */
     o->pa6 = adc_quiet(6u);
     o->pa7 = adc_quiet(7u);
     o->present = o->pa7 > 640u;
+    /* The zones below need what board_opt_read also sets up: the LEDs hang on
+       the TIM4 gate and the detector needs its working point. Without the two
+       every zone reads the bias and the phase difference is settling drift --
+       the note above says it outright, all seven channels give -3..0 counts
+       with the gate off. The screen that asked this routine for a line was
+       deciding on noise. */
+    pin_cfg(GPIOA, 6u, PIN_ANALOG);
+    opt_pwm(1);
+    board_dac1(board_set.opt_ok ? board_set.opt_dac1 : 2400u);
+    board_dac2(0);
     opt_idle();
+    pin_set(GPIOC, 10u, 0);
+    plat_delay_ms(60);          /* PA6 settles slowly after a DAC step */
     for (z = 0; z < 5u; z++) {
         opt_zone_on(z);
         pin_set(GPIOC, 10u, 1);
@@ -689,6 +873,9 @@ void board_opt_scan(board_opt_t *o)
         o->zone_lo[z] = adc_quiet(6u);
         opt_idle();
     }
+    opt_pwm(0);
+    board_dac1(0);
+    opt_idle();
 }
 
 static void adc_init(void)
@@ -843,6 +1030,10 @@ void board_systick(void)
         touch_div = 0;
         touch_sample();
     }
+    /* On touch_div, so the head needs no counter of its own: every fifth
+       millisecond, which is the 10 ms its two samples want. */
+    if (stick_armed && (touch_div == 0u || touch_div == 5u))
+        stick_sample();
     if (++snd_div < 7u)
         return;
     snd_div = 0;
@@ -894,6 +1085,7 @@ int plat_event(void)
 __attribute__((noreturn)) void plat_power_off(void)
 {
     rtt_puts("aus\n");
+    plat_stick_arm(0);
     lcd_sleep();
     at45_sleep();
     /* Backlight off: it is the largest draw. In standby the pins go high

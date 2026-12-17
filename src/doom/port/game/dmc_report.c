@@ -244,7 +244,7 @@ static int report_menu(void)
 {
     static const char *const end[] = {"", "end", "level exit", "limit", "stopped"};
     res_menus++;
-    dmc_screen("DOOM for the DMC-100");
+    dmc_screen("DOOM");
     if (!res_addr) {
         ui_row(1, C_ORANGE, "No DOOMRES.DAT of 4 KB on the firmware");
         ui_row(2, C_ORANGE, "drive: the results are not saved.");

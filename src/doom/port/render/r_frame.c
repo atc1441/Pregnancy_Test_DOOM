@@ -459,7 +459,7 @@ void R_DrawFrame(int tempscreen)
         prof_views++;
     }
     if (++ph_n >= 16u) {
-        rtt_printf("phase bsp %u strip %u pump %u | davon Daten %u | tics %u\n",
+        rtt_printf("phase bsp %u strip %u pump %u | of that data %u | tics %u\n",
                    (unsigned)(ph_bsp / (64u * 16u)),
                    (unsigned)(ph_strip / (64u * 16u)), (unsigned)(ph_pump / (64u * 16u)),
                    (unsigned)(ph_nor / (64u * 16u)), (unsigned)(ph_tics * 10u / 16u));

@@ -246,7 +246,7 @@ static int boot_data(void)
     fat_vol_t v;
     if (settings_load(&dmc_set, sizeof(dmc_set), SET_VERSION))
         set_defaults();
-    dmc_screen("DOOM for the DMC-100");
+    dmc_screen("DOOM");
     ui_row(2, C_WHITE, "Looking for the game data...");
     // the notice of GPL 2 section 2(c)
     ui_row(19, C_GREY, "GPL 2.0+, NO WARRANTY.");

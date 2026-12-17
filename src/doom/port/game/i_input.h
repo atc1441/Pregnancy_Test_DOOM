@@ -31,6 +31,14 @@
 // Game pad (pad.h): each II_Tic posts the pad's keys after those of the buttons, with the same
 // taps. Its sticks, fire and use go into the ticcmd in G_BuildTiccmd.
 //
+// Reader head: a test stick pushed into the head is FIRE, held down while it stays in and
+// released when it is pulled out, and it taps USE once on the way in, exactly like the FIRE
+// button. II_Configure arms the head (plat_stick_arm) and the state is read once per tic
+// from plat_stick_in. Outside the game it does nothing, and a stick already in the head
+// when the game starts is not counted as an insertion.
+// A monster killed while the stick is the trigger gets a test result on the HUD, see
+// II_StickKill.
+//
 // Engine integration: I_StartTic() calls I_InputTic(). BuildNewTic (d_loop.c) calls
 // I_StartTic and D_ProcessEvents on every NetUpdate, but builds no ticcmd while it is 5
 // tics ahead, so I_InputTic only works when D_WillBuildTic() says a ticcmd follows and
@@ -82,3 +90,10 @@ void II_Tic(int ctx);
 // II_Tic with the context of the engine's menu (menuactive, messageToPrint,
 // messageNeedsInput) when D_WillBuildTic(), else nothing.
 void I_InputTic(void);
+
+// A monster the player has killed, from P_KillMobj. If the test stick is what holds the
+// trigger down, the meter answers the only way a pregnancy test can: with a result, picked
+// at random, as a HUD message. Does nothing when a button fired the shot, when the killer
+// is not the player at this screen, or when messages are off.
+struct player_s;
+void II_StickKill(struct player_s *p);

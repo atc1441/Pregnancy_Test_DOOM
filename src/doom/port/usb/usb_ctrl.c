@@ -26,7 +26,7 @@ static const uint8_t cfg_desc[32] = {
     7, 5, USB_EP_OUT, 2, 64, 0, 0,
 };
 
-static const char product[] = "DMC-100 DOOM data";
+static const char product[] = "DOOM data";
 
 // String descriptor of the n ASCII characters of s into R.ep0, returns its length
 static uint32_t str_desc(const char *s, uint32_t n)

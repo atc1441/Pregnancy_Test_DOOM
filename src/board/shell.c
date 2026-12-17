@@ -31,7 +31,7 @@ extern int startskill, startepisode, startmap;
 #define CARD_Y0  42
 #define CARD_DY  26
 #define STATUS_Y 146
-#define NITEM    3
+#define NITEM    4
 
 /* ---- Start screen in the style of the device this board came from ----
    The blue bar on top, under it the light display area with the framed result
@@ -105,17 +105,15 @@ extern int startskill, startepisode, startmap;
    usually shorter; German is the tight case. */
 enum {
     T_OFF, T_ON, T_BACK, T_SAVED, T_FLASHERR,
-    T_STICKTEST, T_N_POS, T_N_RUN, T_N_OFF, T_REL_SRV, T_REL_SEL,
-    T_SERVICE, T_TOUCHCAL, T_SETCLOCK, T_SENSOR, T_SETTINGS, T_H_NEXTSEL,
-    T_SLEEP, T_BRIGHT, T_SOUND, T_LANG, T_LANGNAME, T_SAVEBACK, T_H_NEXTCHG, T_MIN,
-    T_H_ARROWS, T_H_FIELD,
+    T_STICKTEST, T_N_POS, T_N_RUN, T_N_OFF, T_REL_SEL,
+    T_TOUCHCAL, T_SETCLOCK, T_SENSOR, T_SETTINGS, 
+    T_SLEEP, T_BRIGHT, T_SOUND, T_LANG, T_LANGNAME, T_SAVEBACK, T_MIN,
     T_MEASURE_B, T_CALIB_B, T_NOTCAL, T_CALIBRATED, T_HEADEMPTY, T_FAILED,
     T_SEEKING, T_MEASURING,
     T_CALIBRATE, T_TAPCROSSES, T_TOOCLOSE, T_UNUSABLE, T_CHECK, T_TAPCENTRE,
     T_MISSED, T_NOTHINGSAVED,
-    T_PREGNANCY, T_INSERT, T_H_FIREMEAS, T_NOSTICK, T_LINE, T_NOLINE,
-    T_NOCAL2, T_NOVERDICT,
-    T_N
+    T_PREGNANCY, T_INSERT, T_NOSTICK, T_NOTPREG, T_INVALID,
+    T_NOCAL2, T_REMOVESTICK, T_N_SET, T_H_TAPFIELD,    T_N
 };
 
 static const char *const txt[][2] = {
@@ -129,24 +127,18 @@ static const char *const txt[][2] = {
     {"SCHWANGER",                       "PREGNANT"},
     {"MESSUNG LAEUFT",                  "TEST RUNNING"},
     {"GERAET AUSSCHALTEN",              "TURN DEVICE OFF"},
-    {"LOSLASSEN: WARTUNG",              "RELEASE: SERVICE"},
     {"LOSLASSEN: WAEHLEN",              "RELEASE: SELECT"},
-    {"WARTUNG",                         "SERVICE"},
     {"TOUCH KALIBRIEREN",               "TOUCH CALIBRATION"},
     {"UHR STELLEN",                     "SET CLOCK"},
     {"LESEKOPF",                        "SENSOR"},
     {"EINSTELLUNGEN",                   "SETTINGS"},
-    {"KURZ WEITER  LANG WAEHLEN",       "SHORT NEXT  LONG SELECT"},
     {"RUHEZEIT",                        "SLEEP"},
     {"HELLIGKEIT",                      "BRIGHTNESS"},
     {"TON",                             "SOUND"},
     {"SPRACHE",                         "LANGUAGE"},
     {"DEUTSCH",                         "ENGLISH"},
-    {"SICHERN UND ZURUECK",             "SAVE AND BACK"},
-    {"KURZ WEITER  LANG AENDERN",       "SHORT NEXT  LONG CHANGE"},
+    {"SICHERN",                         "SAVE"},
     {"MIN",                             "MIN"},
-    {"PFEILE AENDERN  FIRE SICHERT",    "ARROWS CHANGE  FIRE SAVES"},
-    {"KURZ FELD  LANG SICHERT",         "SHORT FIELD  LONG SAVES"},
     {"MESSEN",                          "MEASURE"},
     {"KALIBRIEREN",                     "CALIBRATE"},
     {"NICHT KALIBRIERT",                "NOT CALIBRATED"},
@@ -165,12 +157,13 @@ static const char *const txt[][2] = {
     {"NICHTS GESPEICHERT",              "NOTHING SAVED"},
     {"SCHWANGERSCHAFT",                 "PREGNANCY"},
     {"Stick einlegen",                  "Insert stick"},
-    {"FIRE misst, MENU zurueck",        "FIRE measures, MENU back"},
     {"KEIN STICK",                      "NO STICK"},
-    {"LINIE DA",                        "LINE FOUND"},
-    {"KEINE LINIE",                     "NO LINE"},
+    {"NICHT SCHWANGER",                 "NOT PREGNANT"},
+    {"TEST UNGUELTIG",                  "TEST INVALID"},
     {"Kalibrierung fehlt",              "Not calibrated"},
-    {"Rohwerte, kein Urteil",           "Raw values, no verdict"},
+    {"STICK ENTNEHMEN",                 "REMOVE STICK"},
+    {"EINSTELLUNGEN AENDERN",            "CHANGE SETTINGS"},
+    {"Feld antippen, dann - oder +",      "Tap a field, then - or +"},
 };
 _Static_assert(sizeof txt / sizeof txt[0] == T_N, "eine Sprache fehlt eine Zeile");
 
@@ -198,26 +191,6 @@ static void banner(const char *sub)
 /* 3000 Hz, because that is what the stock firmware uses: its tim5_ch2_pwm50
    sets the period to Timerclock / 3000. A piezo is far quieter off resonance,
    and the earlier 1200..2400 Hz were guesses. */
-static int pressed(void)
-{
-    int ev;
-    board_idle_check();        /* idle time up? then power off */
-    /* Holding MENU used to power off here. That no longer fits together:
-       MENU leads into the service screen from the start screen, and both on
-       one button means a press held slightly too long switches the device
-       off. Powering off goes through the OFF entry and the idle time; in the
-       game, holding stays. */
-    ev = plat_event();
-    if (ev < 0 || (ev & EV_PRESS) == 0)
-        return -1;
-    ev &= 7;
-    board_key_flash((unsigned)ev, 1);
-    board_beep(3000u, 20u);
-    plat_delay_ms(70u);
-    board_key_flash((unsigned)ev, 0);
-    return ev;
-}
-
 /* 30 and not 34: board_set grew by the brightness field, and the core is
    full to the byte. The longest line here is 29 characters. */
 static char bench_s[30];
@@ -289,6 +262,21 @@ static void sym_power(int cx, int cy, uint16_t c, uint16_t bg)
     board_fill(cx - 3, cy - 19, 7, 19, c);
 }
 
+/* Three tracks with a knob on each: the settings entry. A cog out of axis
+   aligned fills comes out as a lumpy circle at this size, and sliders say the
+   same thing in straight lines. */
+static void sym_slider(int cx, int cy, uint16_t c, uint16_t bg)
+{
+    static const int knob[3] = {-6, 7, -2};
+    int i;
+    for (i = 0; i < 3; i++) {
+        int y = cy - 13 + i * 13;
+        board_fill(cx - 18, y - 1, 37, 3, c);
+        board_card(cx + knob[i] - 4, y - 6, 9, 13, 3, c, c);
+        board_card(cx + knob[i] - 2, y - 4, 5, 9, 2, bg, bg);
+    }
+}
+
 /* Doom is the positive result, the stick test is a measurement in progress.
    The hourglass is the original's wait symbol and keeps running as long as it
    is on screen. */
@@ -299,6 +287,8 @@ static void draw_symbol(int sel, int phase)
         sym_plus(SYM_CX, SYM_CY, 0xF800u);
     else if (sel == 1)
         sym_glass(SYM_CX, SYM_CY, phase, LCD_INK, LCD_BG);
+    else if (sel == 2)
+        sym_slider(SYM_CX, SYM_CY, LCD_INK, LCD_BG);
     else
         sym_power(SYM_CX, SYM_CY, LCD_INK, LCD_BG);
 }
@@ -364,7 +354,40 @@ static void menu_title(void)
     board_text(x, 5, 0xFFFFu, bar_bg(13), 2, "clearblue");
 }
 
-static const uint8_t note_id[NITEM] = {T_N_POS, T_N_RUN, T_N_OFF};
+/* ---- Buttons that are their own hit boxes ----
+   The game's pad has four arms and a trigger, and a menu that borrows them
+   gets arrows to walk a list with. The device this board came from has none
+   of that: it has the entries themselves, big enough for a thumb, and you
+   press the one you mean. So these buttons are drawn and hit tested from the
+   same rectangle here, and the pad is not drawn on these screens at all. */
+#define MB_X     16
+#define MB_W     (SCR_W - 2 * MB_X)
+#define MB_R     10
+#define MB_Y0   160
+#define MB_DY    40
+#define MB_H     36
+
+static int btn_hit(int x, int y, int bx, int by, int bw, int bh)
+{
+    return x >= bx && x < bx + bw && y >= by && y < by + bh;
+}
+
+/* White with a grey edge, or filled with the brand's blue when it is the one
+   the physical button has walked to. A shadow under it, because a flat patch
+   on a flat panel does not read as something to press. */
+static void btn_draw(int x, int y, int w, int h, const char *s, int on)
+{
+    uint16_t fill = on ? BAR_HI : 0xFFFFu;
+    uint16_t edge = on ? BAR_LO : LCD_DIM;
+    uint16_t ink = on ? 0xFFFFu : LCD_INK;
+    int sc = board_text_w(2, s) <= w - 16 ? 2 : 5;
+    board_card(x + 2, y + 3, w, h, MB_R, 0xB596u, 0xB596u);
+    board_card(x, y, w, h, MB_R, fill, edge);
+    board_text(x + (w - board_text_w(sc, s)) / 2, y + h / 2 - txt_mid(sc),
+               ink, fill, sc, s);
+}
+
+static const uint8_t note_id[NITEM] = {T_N_POS, T_N_RUN, T_N_SET, T_N_OFF};
 
 /* "DOOM" is in no table: a proper name is not translated. What used to stand
    for it was T_N in an id table -- an index exactly one past the end of that
@@ -372,27 +395,17 @@ static const uint8_t note_id[NITEM] = {T_N_POS, T_N_RUN, T_N_OFF};
    is not safety, that is luck. */
 static const char *menu_item(int i)
 {
-    return i == 1 ? T(T_STICKTEST) : i == 2 ? T(T_OFF) : "DOOM";
+    return i == 1 ? T(T_STICKTEST) : i == 2 ? T(T_SETTINGS)
+         : i == 3 ? T(T_OFF) : "DOOM";
 }
 
-/* One row of the list. msg replaces the name of the selected row, so what
-   releasing will do stands exactly where the selection is and not in a footer
-   nobody looks at. */
-static void menu_row(int i, int sel, const char *msg, uint16_t fill)
+/* What releasing the physical button will do, written into the button it
+   would act on. There used to be a second, smaller copy of the whole list in
+   the panel for this; with the entries themselves on the glass that was the
+   same three names twice. */
+static void menu_msg(int sel, const char *msg)
 {
-    int y = ROW_Y0 + i * ROW_DY;
-    int on = (i == sel);
-    uint16_t bg = on ? fill : LCD_BG;
-    board_card(ROW_X, y, ROW_W, ROW_H, 5, bg, LCD_DIM);
-    board_text_c(y + 1, on ? 0xFFFFu : LCD_INK, bg, 5,
-                 (msg && on) ? msg : menu_item(i));
-}
-
-static void menu_rows(int sel)
-{
-    int i;
-    for (i = 0; i < NITEM; i++)
-        menu_row(i, sel, 0, LCD_INK);
+    btn_draw(MB_X, MB_Y0 + sel * MB_DY, MB_W, MB_H, msg, 1);
 }
 
 /* ---- Start-up screen ----
@@ -406,6 +419,7 @@ static void menu_rows(int sel)
    then. The glass used to glow white for the whole start-up. */
 static void draw_stick(void);
 static void draw_lines(int c_on, int t_on);
+static void menu_btns(int sel);
 
 void board_boot_begin(void)
 {
@@ -418,7 +432,11 @@ void board_boot_begin(void)
     draw_lines(1, 0);
     sym_glass(SYM_CX, SYM_CY, 0, LCD_INK, LCD_BG);
     board_card(ROW_X, ROW_Y0 + ROW_DY, ROW_W, ROW_H, 5, LCD_BG, LCD_DIM);
-    board_draw_bar();
+    /* The ground the buttons will stand on. They come with the menu; during
+       start-up there is nothing to press. */
+    board_vgrad(0, SCR_BAR_Y, SCR_W, SCR_H - SCR_BAR_Y, 0xFFFFu, LCD_BG);
+    board_fill(0, SCR_BAR_Y, SCR_W, 2, LCD_DIM);
+    board_doom_keys = 0;
 }
 
 void board_boot_step(int pct)
@@ -487,96 +505,338 @@ static void menu_draw(int sel)
     draw_stick();
     /* For DOOM the result is positive: both lines. During the stick test a
        measurement is running, so only the control line. For OFF, nothing. */
-    draw_lines(sel != 2, sel == 0);
+    draw_lines(sel < 2, sel == 0);
     draw_symbol(sel, 0);
     /* The result stands under the stick, white on the ground. */
     board_text_c(102, 0xFFFFu, board_grad_at(106, 26, SCR_UI_H - 26, PNL_HI, PNL_LO),
                  5, T(note_id[sel]));
-    menu_rows(sel);
-    board_draw_bar();
+    menu_btns(sel);
 }
 
-static int line_seen(const board_opt_t *o)
+/* The lower half of the glass, which used to carry the pad. */
+static void menu_btns(int sel)
 {
-    int i, d, mx = 0, mn = 10000;
-    for (i = 0; i < 5; i++) {
-        d = (int)o->zone_lo[i] - (int)o->zone_hi[i];
-        if (d < 0)
-            d = -d;
-        if (d > mx)
-            mx = d;
-        if (d < mn)
-            mn = d;
-    }
-    return mx > mn + 40 && mx > 80;
+    int i;
+    board_vgrad(0, SCR_BAR_Y, SCR_W, SCR_H - SCR_BAR_Y, 0xFFFFu, LCD_BG);
+    board_fill(0, SCR_BAR_Y, SCR_W, 2, LCD_DIM);
+    for (i = 0; i < NITEM; i++)
+        btn_draw(MB_X, MB_Y0 + i * MB_DY, MB_W, MB_H, menu_item(i), i == sel);
 }
+
+/* Which entry a tap landed on, or -1. */
+static int menu_hit(int x, int y)
+{
+    int i;
+    for (i = 0; i < NITEM; i++)
+        if (btn_hit(x, y, MB_X, MB_Y0 + i * MB_DY, MB_W, MB_H))
+            return i;
+    return -1;
+}
+
+/* Is a line over the glass, as the stock firmware asks it.
+
+   Its analysis sits at 0x08020044 and forms two numbers, one per line
+   position:
+
+     zone 1 against its neighbours 0 and 2,
+     zone 3 against its neighbours 2 and 4.
+
+   board_opt_ratios already computes exactly that pair -- the stock expression
+   has numerator and denominator the other way round, which matches our
+   reading running the other way: a zone that absorbs more reads lower here
+   and higher there. Both say the same thing, that a zone fell away from its
+   neighbours.
+
+   The two-zone check at 0x080204F0, which this code followed for a while, is
+   a different and lesser thing: it compares zone 4 with zone 3 and never
+   looks at zone 1 at all. A control line over zone 1 is invisible to it. That
+   is why a strip with a plainly blue line read as clear.
+
+   The threshold is measured, not inherited. The stock window of 1150 to 1650
+   belongs to its own quantity and does not carry over -- our quiet channel
+   sits in it. On the one negative strip there was to measure, over six
+   passes: the channel with the line gave 3007 to 3219, the quiet one 1270 to
+   1611. 2300 sits in that gap with about 700 either side. A positive strip
+   has never been through here, so the other side of this rule is untested. */
+#define LINE_MIN 2300
+
+static int line_values(const int16_t v[7], int *r012, int *r234)
+{
+    *r012 = 0;
+    *r234 = 0;
+    if (!board_set.opt_ok)
+        return 0;
+    /* Each figure divides one zone by the sum of its neighbours, so neither
+       may be near zero or the quotient says nothing. */
+    if (v[1] < 20 || v[3] < 20 || v[0] + v[2] < 40 || v[2] + v[4] < 40)
+        return 0;
+    if (board_set.opt_base[1] < 20 || board_set.opt_base[3] < 20)
+        return 0;
+    board_opt_ratios(board_set.opt_base, v, r012, r234);
+    return 1;
+}
+
+static int line_at(int r)
+{
+    return r >= LINE_MIN;
+}
+
+/* ---- The test screen ----
+
+   This one wears the device's own clothes, not the game's: the blue bar, a
+   panel that fades from white into the display's pale green, dark ink. The
+   black ground and the neon cards of the menu belong to Doom and looked, on
+   the screen that is meant to read like an instrument, like a scoreboard.
+
+   The measurement takes about two and a half seconds, so the screen says what
+   it is doing and fills a bar while it does it. It also measures the moment it
+   opens: coming to a test screen and having to press for a reading is a step
+   nobody wants. */
+#define TST_BAR_H   24
+#define TST_HINT_Y  32
+#define TST_BOX_Y   44
+#define TST_BOX_H   40
+#define TST_STAT_Y  90
+#define TST_PROG_Y 106
+#define TST_PROG_X  40
+#define TST_PROG_W 160
+#define TST_PROG_H   8
+
+#define TST_MEAS_Y 170
+#define TST_MEAS_H  58
+#define TST_BACK_Y 244
+#define TST_BACK_H  46
+
+#define TST_INK_WARN 0xA000u      /* muted red, not the menu's orange */
+#define TST_INK_POS  0x0231u      /* the brand's deep blue: two blue lines */
+
+static int opt_calibrate(int16_t v[7]);
+
+static void test_frame(void)
+{
+    board_vgrad(0, TST_BAR_H + 2, SCR_W, SCR_UI_H - TST_BAR_H - 2, 0xFFFFu, LCD_BG);
+    board_vgrad(0, 0, SCR_W, TST_BAR_H, BAR_HI, BAR_LO);
+    board_fill(0, TST_BAR_H, SCR_W, 2, 0xFFFFu);
+    ui_bar_c(5, 0xFFFFu, 2, T(T_PREGNANCY));
+    board_doom_keys = 0;
+    board_vgrad(0, SCR_BAR_Y, SCR_W, SCR_H - SCR_BAR_Y, 0xFFFFu, LCD_BG);
+    board_fill(0, SCR_BAR_Y, SCR_W, 2, LCD_DIM);
+    btn_draw(MB_X, TST_MEAS_Y, MB_W, TST_MEAS_H, T(T_MEASURE_B), 0);
+    btn_draw(MB_X, TST_BACK_Y, MB_W, TST_BACK_H, T(T_BACK), 0);
+}
+
+static void test_hint(void)
+{
+    board_fill(0, TST_HINT_Y, SCR_W, 10, panel_bg(TST_HINT_Y + 4));
+    ui_text_c(TST_HINT_Y, LCD_DIM, 1, T(T_INSERT));
+}
+
+static void test_box(const char *s, uint16_t ink)
+{
+    int sc, mid = TST_BOX_Y + TST_BOX_H / 2;
+    board_card(CARD_X, TST_BOX_Y, CARD_W, TST_BOX_H, CARD_R, 0xFFFFu, LCD_DIM);
+    /* The big face where it fits between the rounded corners, the normal one
+       where it does not -- NICHT SCHWANGER is 213 px of the big face. */
+    sc = board_text_w(2, s) <= CARD_W - 2 * CARD_R ? 2 : 5;
+    board_text((SCR_W - board_text_w(sc, s)) / 2, mid - txt_mid(sc),
+               ink, 0xFFFFu, sc, s);
+}
+
+static void test_status(const char *s, uint16_t ink)
+{
+    board_fill(0, TST_STAT_Y, SCR_W, 12, panel_bg(TST_STAT_Y + 5));
+    if (s)
+        ui_text_c(TST_STAT_Y, ink, 5, s);
+}
+
+static void test_prog(unsigned done, unsigned total)
+{
+    int inner = TST_PROG_W - 2;
+    int w = total ? inner * (int)done / (int)total : 0;
+    board_fill(TST_PROG_X, TST_PROG_Y, TST_PROG_W, TST_PROG_H, LCD_DIM);
+    board_fill(TST_PROG_X + 1, TST_PROG_Y + 1, inner, TST_PROG_H - 2, 0xFFFFu);
+    if (w > 0)
+        board_fill(TST_PROG_X + 1, TST_PROG_Y + 1, w, TST_PROG_H - 2, BAR_HI);
+}
+
+static void test_prog_clear(void)
+{
+    board_fill(TST_PROG_X, TST_PROG_Y, TST_PROG_W, TST_PROG_H,
+               panel_bg(TST_PROG_Y + TST_PROG_H / 2));
+}
+
+static void test_numbers(const int16_t v[7], int r012, int r234, int any)
+{
+    char line[48];
+    int y;
+    for (y = 120; y <= 140; y += 10)
+        board_fill(0, y, SCR_W, 9, panel_bg(y + 4));
+    if (!any)
+        return;
+    plat_fmt(line, (int)sizeof line, "%4d %4d %4d %4d %4d",
+             v[0], v[1], v[2], v[3], v[4]);
+    ui_text_c(120, LCD_DIM, 1, line);
+    /* Scale 1 is a fixed 8 px cell, the only face whose columns line up, so
+       these rows are counted in characters: 30 of them fill the glass. */
+    plat_fmt(line, (int)sizeof line, "Z1 %4d/%4d  Z3 %4d/%4d",
+             v[1], board_set.opt_base[1], v[3], board_set.opt_base[3]);
+    ui_text_c(130, LCD_DIM, 1, line);
+    if (r012 || r234)
+        plat_fmt(line, (int)sizeof line, "ctl%6d  tst%6d  >%d",
+                 r012, r234, LINE_MIN);
+    else
+        plat_fmt(line, (int)sizeof line, "%s", T(T_NOCAL2));
+    ui_text_c(140, LCD_DIM, 1, line);
+}
+
+/* One reading, start to finish, with the screen kept informed. */
+static void test_measure(void)
+{
+    board_opt_t o;
+    int16_t v[7];
+    int r012 = 0, r234 = 0, i;
+    const char *res;
+    uint16_t ink;
+
+    for (i = 0; i < 7; i++)
+        v[i] = 0;
+    test_status(T(T_MEASURING), LCD_INK);
+    test_prog(0, BOARD_OPT_PASSES);
+    board_opt_scan(&o);
+
+    /* Without a calibration nothing can be judged, and sending the user off
+       to another screen for it is a detour. Do it here -- but only with the
+       head empty, because the zero is what an empty head reads. A strip in
+       the way would become the zero and every later reading would be wrong
+       and look right. */
+    if (!board_set.opt_ok) {
+        if (o.present) {
+            test_prog_clear();
+            test_status(0, LCD_INK);
+            test_box(T(T_REMOVESTICK), TST_INK_WARN);
+            test_numbers(v, 0, 0, 0);
+            board_beep(2200u, 90u);
+            return;
+        }
+        test_status(T(T_SEEKING), LCD_INK);
+        if (!opt_calibrate(v)) {
+            test_prog_clear();
+            test_status(0, LCD_INK);
+            test_box(T(T_FAILED), TST_INK_WARN);
+            test_numbers(v, 0, 0, 0);
+            board_beep(2200u, 90u);
+            return;
+        }
+        test_status(T(T_MEASURING), LCD_INK);
+        board_opt_scan(&o);
+    }
+
+    if (!o.present) {
+        test_prog_clear();
+        test_status(0, LCD_INK);
+        test_box(T(T_NOSTICK), TST_INK_WARN);
+        test_numbers(v, 0, 0, 0);
+        board_beep(2200u, 90u);
+        return;
+    }
+
+    /* The verdict comes off board_opt_read, not off the scan above. The scan
+       sees the phase difference, a fifth of what switching the pair on and off
+       gives, and it takes one sample where the other takes six passes of
+       sixty-four. The scan is here for presence. */
+    board_opt_read(board_set.opt_dac1, v, test_prog);
+    test_prog_clear();
+    test_status(0, LCD_INK);
+    if (!line_values(v, &r012, &r234)) {
+        res = T(T_NOCAL2);
+        ink = TST_INK_WARN;
+    } else if (!line_at(r012)) {
+        /* No control line, so the strip says nothing at all -- that is what a
+           stick reads like before it has run, or one that did not run. A
+           result here would be made up. */
+        res = T(T_INVALID);
+        ink = TST_INK_WARN;
+    } else if (line_at(r234)) {
+        res = T(T_N_POS);
+        ink = TST_INK_POS;
+    } else {
+        res = T(T_NOTPREG);
+        ink = LCD_INK;
+    }
+    test_box(res, ink);
+    test_numbers(v, r012, r234, 1);
+    board_beep(3000u, 40u);
+    board_beep(3600u, 60u);
+}
+
+/* The screen watches the head once a second and reads the strip by itself the
+   moment one goes in. Pressing MESSEN is for reading the same strip again, not
+   for getting the first reading at all -- that one comes on its own. Pulling
+   the strip out clears the verdict, because a result left standing over an
+   empty head is the one thing this screen must never show. */
+#define TST_POLL_MS 1000u
 
 static void test_screen(void)
 {
-    board_opt_t o;
-    char line[48];
-    int i;
-    header("TEST", T(T_PREGNANCY));
-    board_text_c(44, 0xFFFFu, C_BACK, 5, T(T_INSERT));
-    board_text_c(56, C_DIM, C_BACK, 5, T(T_H_FIREMEAS));
-    board_card(CARD_X, 68, CARD_W, 32, CARD_R, C_IDLE, C_IDLEB);
+    int touch_was = 0, key_was = 0, was_in;
+    uint32_t poll_t;
+
+    test_frame();
+    test_hint();
+    board_card(CARD_X, TST_BOX_Y, CARD_W, TST_BOX_H, CARD_R, 0xFFFFu, LCD_DIM);
     board_opt_sweep();
+    test_measure();
+    was_in = board_stick_present();
+    poll_t = plat_ms();
     for (;;) {
-        const char *res;
-        uint16_t col, dark;
-        int key = pressed();
-        /* MENU is the back button everywhere -- this was the only screen
-           where it was not. */
-        if (key == BTN_HOLD || key == BTN_MODE || key == BTN_POWER)
-            return;
-        if (key != BTN_LIGHT) {
-            plat_idle();
-            continue;
+        int tx = 0, ty = 0, now_touch, down;
+        board_idle_check();
+        while (plat_event() >= 0)       /* the game's zones, not ours */
+            ;
+        if (plat_ms() - poll_t >= TST_POLL_MS) {
+            int in = board_stick_present();
+            poll_t = plat_ms();
+            if (in && !was_in) {
+                board_beep(2600u, 30u);
+                test_measure();
+            } else if (!in && was_in) {
+                board_beep(2200u, 60u);
+                test_status(0, LCD_INK);
+                test_prog_clear();
+                test_box(T(T_NOSTICK), TST_INK_WARN);
+                test_numbers(0, 0, 0, 0);   /* no array: it only clears */
+            }
+            was_in = in;
+            poll_t = plat_ms();        /* a measurement ate a second or two */
         }
-        board_opt_scan(&o);
-        if (!o.present) {
-            board_beep(2200u, 90u);
-            res = T(T_NOSTICK);
-            col = 0xFD20u;
-            dark = 0x3940u;
-        } else {
-            board_beep(3000u, 40u);
-            board_beep(3600u, 60u);
-            if (line_seen(&o)) {
-                res = T(T_LINE);
-                col = 0x07E0u;
-                dark = 0x01E0u;
-            } else {
-                res = T(T_NOLINE);
-                col = 0x07FFu;
-                dark = 0x01E7u;
+        down = board_key_down();
+        if (down && !key_was) {
+            btn_draw(MB_X, TST_MEAS_Y, MB_W, TST_MEAS_H, T(T_MEASURE_B), 1);
+            board_beep(3000u, 20u);
+            plat_delay_ms(70u);
+            btn_draw(MB_X, TST_MEAS_Y, MB_W, TST_MEAS_H, T(T_MEASURE_B), 0);
+            test_measure();
+        }
+        key_was = down;
+        now_touch = board_touch_xy(&tx, &ty);
+        if (now_touch && !touch_was) {
+            int meas = btn_hit(tx, ty, MB_X, TST_MEAS_Y, MB_W, TST_MEAS_H);
+            int back = btn_hit(tx, ty, MB_X, TST_BACK_Y, MB_W, TST_BACK_H);
+            if (meas || back) {
+                int y = meas ? TST_MEAS_Y : TST_BACK_Y;
+                int h = meas ? TST_MEAS_H : TST_BACK_H;
+                const char *s = meas ? T(T_MEASURE_B) : T(T_BACK);
+                btn_draw(MB_X, y, MB_W, h, s, 1);
+                board_beep(3000u, 20u);
+                plat_delay_ms(70u);
+                if (back)
+                    return;
+                btn_draw(MB_X, y, MB_W, h, s, 0);
+                test_measure();
             }
         }
-        board_card(CARD_X, 68, CARD_W, 32, CARD_R, dark, col);
-        board_text((SCR_W - board_text_w(2, res)) / 2, 76, 0xFFFFu, dark, 2, res);
-
-        plat_fmt(line, (int)sizeof line, "PA6 %4u  PA7 %4u", (unsigned)o.pa6, (unsigned)o.pa7);
-        board_text_c(106, 0xFFFFu, C_BACK, 1, line);
-        plat_fmt(line, (int)sizeof line, "%4u %4u %4u %4u %4u",
-                 (unsigned)o.zone_hi[0], (unsigned)o.zone_hi[1], (unsigned)o.zone_hi[2],
-                 (unsigned)o.zone_hi[3], (unsigned)o.zone_hi[4]);
-        board_text_c(118, 0xFFFFu, C_BACK, 1, line);
-        for (i = 0; i < 5; i++) {
-            int d = (int)o.zone_lo[i] - (int)o.zone_hi[i];
-            if (d < 0)
-                d = -d;
-            o.zone_lo[i] = (uint16_t)d;
-        }
-        plat_fmt(line, (int)sizeof line, "d %4u %4u %4u %4u %4u",
-                 (unsigned)o.zone_lo[0], (unsigned)o.zone_lo[1], (unsigned)o.zone_lo[2],
-                 (unsigned)o.zone_lo[3], (unsigned)o.zone_lo[4]);
-        board_text_c(130, 0x07FFu, C_BACK, 1, line);
-        /* This row used to be fixed text saying the calibration was missing,
-           even right after calibrating. That reads like a bug and was one. Now
-           it says what is the case: without calibration it is missing, with
-           calibration these are raw values and no verdict. */
-        board_text_c(144, board_set.opt_ok ? 0x8C71u : 0xFD20u, C_BACK, 5,
-                     T(board_set.opt_ok ? T_NOVERDICT : T_NOCAL2));
+        touch_was = now_touch;
+        plat_idle();
     }
 }
 
@@ -598,22 +858,38 @@ static void test_screen(void)
 #define CAL_C  48
 #define CAL_D  (SCR_H - 48)
 
+/* The calibration screen is white, not black. It cannot use the device's
+   usual panel for its targets -- a gradient behind a cross that gets erased
+   again would have to be restored pixel for pixel -- so it is a plain white
+   sheet with the blue bar on top, which is still the device's face and not
+   the game's. */
+#define CAL_BG 0xFFFFu
+
 static void cross(int x, int y, uint16_t c)
 {
     board_fill(x - 14, y - 1, 29, 3, c);
     board_fill(x - 1, y - 14, 3, 29, c);
-    board_card(x - 7, y - 7, 15, 15, 7, 0x0000u, c);
+    board_card(x - 7, y - 7, 15, 15, 7, CAL_BG, c);
+}
+
+static void cal_frame(const char *title, const char *sub)
+{
+    board_fill(0, 0, SCR_W, SCR_H, CAL_BG);
+    board_vgrad(0, 0, SCR_W, 24, BAR_HI, BAR_LO);
+    board_fill(0, 24, SCR_W, 2, LCD_DIM);
+    ui_bar_c(5, 0xFFFFu, 2, title);
+    board_text_c(34, LCD_DIM, CAL_BG, 5, sub);
 }
 
 static int cal_point(int x, int y, uint32_t *rx, uint32_t *ry)
 {
-    cross(x, y, 0x07E0u);
+    cross(x, y, BAR_HI);
     if (!board_touch_point(rx, ry, 20000u)) {
-        cross(x, y, 0x0000u);
+        cross(x, y, CAL_BG);
         return 0;
     }
-    cross(x, y, 0x0000u);
-    cross(x, y, 0x8410u);
+    cross(x, y, CAL_BG);
+    cross(x, y, LCD_DIM);
     board_beep(2600u, 40u);
     return 1;
 }
@@ -624,13 +900,11 @@ static void touch_cal(void)
     int x0, x1, y0, y1, sx, sy;
     char line[40];
     board_doom_keys = 0;
-    board_fill(0, 0, SCR_W, SCR_H, 0x0000u);
-    board_text_c(8, 0xFFFFu, 0x0000u, 2, T(T_CALIBRATE));
-    board_text_c(28, 0x8410u, 0x0000u, 5, T(T_TAPCROSSES));
+    cal_frame(T(T_CALIBRATE), T(T_TAPCROSSES));
     if (!cal_point(CAL_A, CAL_C, &ax, &ay) || !cal_point(CAL_B, CAL_D, &bx, &by))
         return;
     if (bx <= ax + 200u || by <= ay + 200u) {
-        board_text_c(SCR_H / 2, 0xF800u, 0x0000u, 2, T(T_TOOCLOSE));
+        board_text_c(SCR_H / 2, TST_INK_WARN, CAL_BG, 2, T(T_TOOCLOSE));
         plat_delay_ms(1500);
         return;
     }
@@ -640,7 +914,7 @@ static void touch_cal(void)
     y0 = (int)ay - CAL_C * ((int)by - (int)ay) / (CAL_D - CAL_C);
     y1 = y0 + (SCR_H - 1) * ((int)by - (int)ay) / (CAL_D - CAL_C);
     if (x1 <= x0 + 300 || y1 <= y0 + 300) {
-        board_text_c(SCR_H / 2, 0xF800u, 0x0000u, 2, T(T_UNUSABLE));
+        board_text_c(SCR_H / 2, TST_INK_WARN, CAL_BG, 2, T(T_UNUSABLE));
         plat_delay_ms(1500);
         return;
     }
@@ -650,9 +924,7 @@ static void touch_cal(void)
     board_set.ty1 = (uint16_t)(y1 > 4095 ? 4095 : y1);
 
     /* The proof: the third point is mapped with the new values. */
-    board_fill(0, 0, SCR_W, SCR_H, 0x0000u);
-    board_text_c(8, 0xFFFFu, 0x0000u, 2, T(T_CHECK));
-    board_text_c(28, 0x8410u, 0x0000u, 5, T(T_TAPCENTRE));
+    cal_frame(T(T_CHECK), T(T_TAPCENTRE));
     if (!cal_point(SCR_W / 2, SCR_H / 2, &cx, &cy))
         return;
     sx = ((int)cx - (int)board_set.tx0) * (SCR_W - 1)
@@ -660,11 +932,11 @@ static void touch_cal(void)
     sy = ((int)cy - (int)board_set.ty0) * (SCR_H - 1)
          / ((int)board_set.ty1 - (int)board_set.ty0);
     plat_fmt(line, (int)sizeof line, "TREFFER %d %d", sx, sy);
-    board_text_c(SCR_H / 2 + 40, 0x8410u, 0x0000u, 1, line);
+    board_text_c(SCR_H / 2 + 40, LCD_DIM, CAL_BG, 1, line);
     if (sx < SCR_W / 2 - 28 || sx > SCR_W / 2 + 28
         || sy < SCR_H / 2 - 36 || sy > SCR_H / 2 + 36) {
-        board_text_c(SCR_H / 2 + 60, 0xF800u, 0x0000u, 2, T(T_MISSED));
-        board_text_c(SCR_H / 2 + 80, 0x8410u, 0x0000u, 5, T(T_NOTHINGSAVED));
+        board_text_c(SCR_H / 2 + 60, TST_INK_WARN, CAL_BG, 2, T(T_MISSED));
+        board_text_c(SCR_H / 2 + 80, LCD_DIM, CAL_BG, 5, T(T_NOTHINGSAVED));
         board_beep(1200u, 200u);
         plat_delay_ms(2000);
         return;
@@ -672,10 +944,10 @@ static void touch_cal(void)
     board_set.touch_ok = 1;
     board_touch_apply();
     if (board_set_save(&board_set, sizeof board_set, BOARD_SET_VERSION) == 0) {
-        board_text_c(SCR_H / 2 + 60, 0x07E0u, 0x0000u, 2, T(T_SAVED));
+        board_text_c(SCR_H / 2 + 60, BAR_LO, CAL_BG, 2, T(T_SAVED));
         board_beep(3000u, 120u);
     } else {
-        board_text_c(SCR_H / 2 + 60, 0xF800u, 0x0000u, 2, T(T_FLASHERR));
+        board_text_c(SCR_H / 2 + 60, TST_INK_WARN, CAL_BG, 2, T(T_FLASHERR));
     }
     plat_delay_ms(1500);
 }
@@ -707,28 +979,65 @@ static int span_w(const char *s, int from, int n, int scale)
     return board_text_w(scale, t);
 }
 
+/* The readout sits on a flat white card, so clearing it is one fill and the
+   digits need no gradient behind them. */
+#define CLK_CARD_Y  40
+#define CLK_CARD_H  86
+#define CLK_D_Y     50
+#define CLK_T_Y     86
+#define CLK_BT_Y   148
+#define CLK_BT_H    58
+#define CLK_SV_Y   222
+#define CLK_SV_H    58
+
+static void clock_text(const dmc_time_t *t, char *a, int na, char *b, int nb)
+{
+    plat_fmt(a, na, "%04u-%02u-%02u",
+             (unsigned)t->year, (unsigned)t->mon, (unsigned)t->day);
+    plat_fmt(b, nb, "%02u:%02u", (unsigned)t->hour, (unsigned)t->min);
+}
+
+/* Where field f stands on the glass. Measured from the text, not calculated
+   from a cell width: since the font became proportional, "2026" and "12" are
+   no longer four and two equally wide cells. */
+static void clock_box(const dmc_time_t *t, int f, int *bx, int *bw, int *by, int *bh)
+{
+    char a[16], b[8];
+    const char *row;
+    int sc;
+    clock_text(t, a, (int)sizeof a, b, (int)sizeof b);
+    row = fld_ln[f] == 0 ? a : b;
+    sc = fld_ln[f] == 0 ? 2 : 3;
+    *bx = (SCR_W - board_text_w(sc, row)) / 2 + span_w(row, 0, fld_x[f], sc);
+    *bw = span_w(row, fld_x[f], fld_w[f], sc);
+    *by = fld_ln[f] == 0 ? CLK_D_Y : CLK_T_Y;
+    *bh = fld_ln[f] == 0 ? 24 : 34;
+}
+
 static void clock_draw(const dmc_time_t *t, int f)
 {
     char a[16], b[8];
-    int ln, x0, w;
-    plat_fmt(a, (int)sizeof a, "%04u-%02u-%02u",
-             (unsigned)t->year, (unsigned)t->mon, (unsigned)t->day);
-    plat_fmt(b, (int)sizeof b, "%02u:%02u", (unsigned)t->hour, (unsigned)t->min);
-    board_fill(0, 44, SCR_W, 70, LCD_BG);
-    board_text_c(48, LCD_INK, LCD_BG, 2, a);
-    board_text_c(78, LCD_INK, LCD_BG, 3, b);
-    /* A bar under the field the buttons are changing. Measured, not
-       calculated: since the font became proportional, "2026" and "12" are no
-       longer four and two equally wide cells. What stood here was
-       fld_x[f] * 16, and the bar sat under half the row. */
-    ln = fld_ln[f];
-    {
-        const char *t = ln == 0 ? a : b;
-        int sc = ln == 0 ? 2 : 3;
-        x0 = (SCR_W - board_text_w(sc, t)) / 2 + span_w(t, 0, fld_x[f], sc);
-        w = span_w(t, fld_x[f], fld_w[f], sc);
-        board_fill(x0, ln == 0 ? 66 : 104, w, 3, 0xF800u);
+    int bx, bw, by, bh;
+    clock_text(t, a, (int)sizeof a, b, (int)sizeof b);
+    board_card(MB_X, CLK_CARD_Y, MB_W, CLK_CARD_H, MB_R, 0xFFFFu, LCD_DIM);
+    board_text_c(CLK_D_Y, LCD_INK, 0xFFFFu, 2, a);
+    board_text_c(CLK_T_Y, LCD_INK, 0xFFFFu, 3, b);
+    /* A bar under the field the two buttons are changing. */
+    clock_box(t, f, &bx, &bw, &by, &bh);
+    board_fill(bx, by + bh, bw, 3, BAR_HI);
+}
+
+/* Which field a tap landed on, or -1. The boxes are grown a little: the
+   digits themselves are narrower than a fingertip. */
+static int clock_hit(const dmc_time_t *t, int px, int py)
+{
+    int f, bx, bw, by, bh;
+    for (f = 0; f < 5; f++) {
+        clock_box(t, f, &bx, &bw, &by, &bh);
+        if (btn_hit(px, py, bx - 5, by - 4, bw + 10, bh + 10))
+            return f;
     }
+    return -1;
 }
 
 static void clock_bump(dmc_time_t *t, int f, int d)
@@ -751,24 +1060,28 @@ static void clock_bump(dmc_time_t *t, int f, int d)
 static void clock_screen(void)
 {
     dmc_time_t t;
-    int f = 0, down_was = 0;
+    int f = 0, down_was = 0, touch_was = 0;
     uint32_t t0 = 0;
     board_doom_keys = 0;
-    board_vgrad(0, 26, SCR_W, SCR_UI_H - 26, 0xFFFFu, LCD_BG);
+    board_vgrad(0, 26, SCR_W, SCR_H - 26, 0xFFFFu, LCD_BG);
     board_vgrad(0, 0, SCR_W, 24, BAR_HI, BAR_LO);
     board_fill(0, 24, SCR_W, 2, 0xFFFFu);
     ui_bar_c(5, 0xFFFFu, 2, T(T_SETCLOCK));
-    ui_text_c(122, LCD_DIM, 5, T(T_H_ARROWS));
-    ui_text_c(134, LCD_DIM, 5, T(T_H_FIELD));
+    ui_text_c(130, LCD_DIM, 1, T(T_H_TAPFIELD));
     /* With the clock unset, start at 2026-01-01 00:00 rather than at some
        counter value left behind by the stock firmware. */
     board_rtc_civil(board_rtc_valid() ? board_rtc_get() : 820540800u, &t);
     t.sec = 0;
     clock_draw(&t, f);
-    board_draw_bar();
+    btn_draw(MB_X, CLK_BT_Y, 96, CLK_BT_H, "-", 0);
+    btn_draw(MB_X + 112, CLK_BT_Y, 96, CLK_BT_H, "+", 0);
+    btn_draw(MB_X, CLK_SV_Y, MB_W, CLK_SV_H, T(T_SAVEBACK), 0);
     for (;;) {
-        int key = pressed();
-        int down = board_key_down();
+        int tx = 0, ty = 0, now_touch, down;
+        board_idle_check();
+        while (plat_event() >= 0)       /* the game's zones, not ours */
+            ;
+        down = board_key_down();
         if (down && !down_was)
             t0 = plat_ms();
         if (!down && down_was) {
@@ -781,26 +1094,34 @@ static void clock_screen(void)
             clock_draw(&t, f);
         }
         down_was = down;
-        if (key < 0) {
-            plat_idle();
-            continue;
+        now_touch = board_touch_xy(&tx, &ty);
+        if (now_touch && !touch_was) {
+            int hit = clock_hit(&t, tx, ty);
+            int minus = btn_hit(tx, ty, MB_X, CLK_BT_Y, 96, CLK_BT_H);
+            int plus = btn_hit(tx, ty, MB_X + 112, CLK_BT_Y, 96, CLK_BT_H);
+            int save = btn_hit(tx, ty, MB_X, CLK_SV_Y, MB_W, CLK_SV_H);
+            if (hit >= 0) {
+                f = hit;
+                board_beep(2600u, 20u);
+                clock_draw(&t, f);
+            } else if (minus || plus) {
+                int bx = minus ? MB_X : MB_X + 112;
+                btn_draw(bx, CLK_BT_Y, 96, CLK_BT_H, minus ? "-" : "+", 1);
+                board_beep(3000u, 20u);
+                clock_bump(&t, f, minus ? -1 : 1);
+                clock_draw(&t, f);
+                plat_delay_ms(70u);
+                btn_draw(bx, CLK_BT_Y, 96, CLK_BT_H, minus ? "-" : "+", 0);
+            } else if (save) {
+                btn_draw(MB_X, CLK_SV_Y, MB_W, CLK_SV_H, T(T_SAVEBACK), 1);
+                board_beep(3000u, 120u);
+                plat_delay_ms(70u);
+                board_rtc_set(board_rtc_secs(&t));
+                return;
+            }
         }
-        if (key == BTN_POWER)
-            return;
-        if (key == BTN_MODE)
-            f = (f + 4) % 5;
-        else if (key == BTN_SAVE)
-            f = (f + 1) % 5;
-        else if (key == BTN_VA)
-            clock_bump(&t, f, 1);
-        else if (key == BTN_HOLD)
-            clock_bump(&t, f, -1);
-        else if (key == BTN_LIGHT) {
-            board_rtc_set(board_rtc_secs(&t));
-            board_beep(3000u, 120u);
-            return;
-        }
-        clock_draw(&t, f);
+        touch_was = now_touch;
+        plat_idle();
     }
 }
 
@@ -815,16 +1136,16 @@ static void clock_screen(void)
    row is selected: calibrated with a strip in place, the device measures
    against the wrong zero from then on. */
 #define OPT_N   3
-#define OPT_Y0  90
-#define OPT_DY  18
-#define OPT_H   16
+#define OPT_Y0 140
+#define OPT_DY  58
+#define OPT_H   50
 
 static void opt_draw(const int16_t v[7], int measured, int sel)
 {
     static const uint8_t it[OPT_N] = {T_MEASURE_B, T_CALIB_B, T_BACK};
     char line[40];
     int r012 = 0, r234 = 0, i;
-    board_vgrad(0, 26, SCR_W, SCR_UI_H - 26, 0xFFFFu, LCD_BG);
+    board_vgrad(0, 26, SCR_W, SCR_H - 26, 0xFFFFu, LCD_BG);
     board_vgrad(0, 0, SCR_W, 24, BAR_HI, BAR_LO);
     board_fill(0, 24, SCR_W, 2, 0xFFFFu);
     ui_bar_c(5, 0xFFFFu, 2, T(T_SENSOR));
@@ -833,7 +1154,7 @@ static void opt_draw(const int16_t v[7], int measured, int sel)
                  (unsigned)board_set.opt_dac1);
         ui_text_c(30, LCD_INK, 5, line);
     } else {
-        ui_text_c(30, 0xF800u, 5, T(T_NOTCAL));
+        ui_text_c(30, TST_INK_WARN, 5, T(T_NOTCAL));
     }
     if (measured) {
         /* Columns of digits: scale 1, the only font with equally wide cells --
@@ -846,19 +1167,24 @@ static void opt_draw(const int16_t v[7], int measured, int sel)
         ui_text_c(68, LCD_INK, 1, line);
     }
     if (sel == 1) {
-        ui_text_c(80, 0xF800u, 5, T(T_HEADEMPTY));
+        ui_text_c(80, TST_INK_WARN, 5, T(T_HEADEMPTY));
     } else if (measured && board_set.opt_ok) {
         board_opt_ratios(board_set.opt_base, v, &r012, &r234);
         plat_fmt(line, (int)sizeof line, "V012 %5d   V234 %5d", r012, r234);
         ui_text_c(80, LCD_INK, 1, line);
     }
-    for (i = 0; i < OPT_N; i++) {
-        int y = OPT_Y0 + i * OPT_DY;
-        board_card(16, y, SCR_W - 32, OPT_H, 8, i == sel ? LCD_INK : LCD_BG, LCD_DIM);
-        board_text_c(y + 3, i == sel ? 0xFFFFu : LCD_INK,
-                     i == sel ? LCD_INK : LCD_BG, 5, T(it[i]));
-    }
-    board_draw_bar();
+    for (i = 0; i < OPT_N; i++)
+        btn_draw(MB_X, OPT_Y0 + i * OPT_DY, MB_W, OPT_H, T(it[i]), i == sel);
+}
+
+/* Which button a tap landed on, or -1. */
+static int opt_hit(int x, int y)
+{
+    int i;
+    for (i = 0; i < OPT_N; i++)
+        if (btn_hit(x, y, MB_X, OPT_Y0 + i * OPT_DY, MB_W, OPT_H))
+            return i;
+    return -1;
 }
 
 /* Calibration, with a sanity check. If the search ends at the edge of its
@@ -869,13 +1195,15 @@ static int opt_calibrate(int16_t v[7])
 {
     uint16_t pa6 = 0, vref = 0, dac;
     unsigned i;
-    ui_text_c(80, LCD_INK, 5, T(T_SEEKING));
+    /* Draws nothing of its own. Two screens call this now and they do not
+       share a layout -- the line this used to paint at y 80 landed inside the
+       test screen's result box. The caller says what is happening. */
     dac = board_opt_find_dac1(&pa6, &vref);
     if (dac < 1020u || dac > 3400u || vref < 1200u || vref > 3000u)
         return 0;
     board_set.opt_dac1 = dac;
     board_set.opt_vref = vref;
-    board_opt_read(dac, v);
+    board_opt_read(dac, v, 0);
     for (i = 0; i < 7u; i++)
         board_set.opt_base[i] = v[i];
     board_set.opt_ok = 1;
@@ -885,14 +1213,16 @@ static int opt_calibrate(int16_t v[7])
 static void opt_screen(void)
 {
     int16_t v[7] = {0, 0, 0, 0, 0, 0, 0};
-    int measured = 0, sel = 0, down_was = 0;
+    int measured = 0, sel = 0, down_was = 0, touch_was = 0;
     uint32_t t0 = 0;
     board_doom_keys = 0;
     opt_draw(v, measured, sel);
     for (;;) {
-        int key = pressed();
-        int down = board_key_down();
-        int go = -1;
+        int tx = 0, ty = 0, now_touch, down, go = -1;
+        board_idle_check();
+        while (plat_event() >= 0)       /* the game's zones, not ours */
+            ;
+        down = board_key_down();
         if (down && !down_was)
             t0 = plat_ms();
         if (!down && down_was) {
@@ -906,41 +1236,44 @@ static void opt_screen(void)
             }
         }
         down_was = down;
-        if (key == BTN_POWER)
-            return;
-        if (key == BTN_HOLD || key == BTN_SAVE) {
-            sel = (sel + 1) % OPT_N;
-            opt_draw(v, measured, sel);
-        } else if (key == BTN_VA || key == BTN_MODE) {
-            sel = (sel + OPT_N - 1) % OPT_N;
-            opt_draw(v, measured, sel);
-        } else if (key == BTN_LIGHT) {
-            go = sel;
+        now_touch = board_touch_xy(&tx, &ty);
+        if (now_touch && !touch_was) {
+            int hit = opt_hit(tx, ty);
+            if (hit >= 0) {
+                sel = hit;
+                btn_draw(MB_X, OPT_Y0 + hit * OPT_DY, MB_W, OPT_H,
+                         hit == 0 ? T(T_MEASURE_B) : hit == 1 ? T(T_CALIB_B)
+                                                              : T(T_BACK), 1);
+                board_beep(3000u, 20u);
+                plat_delay_ms(70u);
+                go = hit;
+            }
         }
+        touch_was = now_touch;
         if (go == 0) {
             ui_text_c(80, LCD_INK, 5, T(T_MEASURING));
-            board_opt_read(board_set.opt_dac1, v);
+            board_opt_read(board_set.opt_dac1, v, 0);
             measured = 1;
             board_beep(2600u, 40u);
             opt_draw(v, measured, sel);
         } else if (go == 1) {
+            ui_text_c(80, LCD_INK, 5, T(T_SEEKING));
             if (opt_calibrate(v)) {
                 measured = 1;
                 board_beep(3000u, 120u);
-                sel = 0;              /* danach will man messen */
+                sel = 0;              /* measuring is what comes next */
                 opt_draw(v, measured, sel);
             } else {
                 board_beep(1600u, 200u);
                 opt_draw(v, measured, sel);
-                ui_text_c(80, 0xF800u, 5, T(T_FAILED));
+                ui_text_c(80, TST_INK_WARN, 5, T(T_FAILED));
                 plat_delay_ms(1500);
                 opt_draw(v, measured, sel);
             }
         } else if (go == 2) {
             return;
         }
-        if (key < 0 && go < 0)
-            plat_idle();
+        plat_idle();
     }
 }
 
@@ -962,29 +1295,46 @@ static int bl_idx(void)
     return i;
 }
 
-/* Label on the left, value on the right inside the same card: with a
-   proportional font a column can no longer be built out of spaces, and lined
-   up it looks better anyway. */
-#define SET_N   5
-#define SET_Y0  36
-#define SET_DY  21
-#define SET_H   18
+/* Label on the left, the value on the right inside the same card. Each row is
+   its own hit box and a tap on it moves the value on, so there is nothing to
+   walk a cursor with and no arrows to walk it. The rows run the whole height
+   of the glass now that the pad is gone: at 40 px they are a thumb tall,
+   where the old 18 px list needed a cursor because nobody could hit a row.
 
+   Index 4 is the SAVE row and lives at the bottom as a proper button. The
+   physical button still reaches it, so both ways in agree. */
+#define SET_N    8      /* four values, three screens, then save */
+#define SET_VAL  4      /* rows 0..3 are the ones with a value */
+#define SET_Y0   32
+#define SET_DY   36
+#define SET_H    32
+
+/* The last row is the one that saves, so it is drawn as the button it is.
+   The three above it lead to their own screens and say so with a chevron. */
 static void set_row(int i, int sel, const char *label, const char *val)
 {
     int y = SET_Y0 + i * SET_DY;
-    uint16_t bg = i == sel ? LCD_INK : LCD_BG;
-    uint16_t fg = i == sel ? 0xFFFFu : LCD_INK;
-    board_card(16, y, SCR_W - 32, SET_H, 8, bg, LCD_DIM);
-    board_text(26, y + 4, fg, bg, 5, label);
+    int on = (i == sel);
+    uint16_t bg, edge, ink;
+    if (i == SET_N - 1) {
+        btn_draw(MB_X, y, MB_W, SET_H, label, 1);
+        return;
+    }
+    bg = on ? 0xEF7Du : 0xFFFFu;
+    edge = on ? BAR_HI : LCD_DIM;
+    ink = LCD_INK;
+    board_card(MB_X + 2, y + 3, MB_W, SET_H, MB_R, 0xB596u, 0xB596u);
+    board_card(MB_X, y, MB_W, SET_H, MB_R, bg, edge);
+    board_text(MB_X + 12, y + SET_H / 2 - txt_mid(5), ink, bg, 5, label);
     if (val)
-        board_text(SCR_W - 26 - board_text_w(5, val), y + 4, fg, bg, 5, val);
+        board_text(MB_X + MB_W - 12 - board_text_w(2, val),
+                   y + SET_H / 2 - txt_mid(2), BAR_HI, bg, 2, val);
 }
 
 static void set_draw(int sel)
 {
     char line[16];
-    board_vgrad(0, 26, SCR_W, SCR_UI_H - 26, 0xFFFFu, LCD_BG);
+    board_vgrad(0, 26, SCR_W, SCR_H - 26, 0xFFFFu, LCD_BG);
     board_vgrad(0, 0, SCR_W, 24, BAR_HI, BAR_LO);
     board_fill(0, 24, SCR_W, 2, 0xFFFFu);
     ui_bar_c(5, 0xFFFFu, 2, T(T_SETTINGS));
@@ -997,9 +1347,20 @@ static void set_draw(int sel)
     set_row(1, sel, T(T_BRIGHT), line);
     set_row(2, sel, T(T_SOUND), T(board_set.snd_on ? T_ON : T_OFF));
     set_row(3, sel, T(T_LANG), T(T_LANGNAME));
-    set_row(4, sel, T(T_SAVEBACK), 0);
-    ui_text_c(140, LCD_DIM, 5, T(T_H_NEXTCHG));
-    board_draw_bar();
+    set_row(4, sel, T(T_SETCLOCK), ">");
+    set_row(5, sel, T(T_TOUCHCAL), ">");
+    set_row(6, sel, T(T_SENSOR), ">");
+    set_row(7, sel, T(T_SAVEBACK), 0);
+}
+
+/* Which row a tap landed on, or -1. */
+static int set_hit(int x, int y)
+{
+    int i;
+    for (i = 0; i < SET_N; i++)
+        if (btn_hit(x, y, MB_X, SET_Y0 + i * SET_DY, MB_W, SET_H))
+            return i;
+    return -1;
 }
 
 static void set_bump(int sel, int d)
@@ -1022,24 +1383,46 @@ static void set_bump(int sel, int d)
     }
 }
 
+/* What a row does. Returns 1 when the screen is finished. */
+static int set_act(int i)
+{
+    if (i < SET_VAL) {
+        set_bump(i, 1);
+        return 0;
+    }
+    if (i == 4)
+        clock_screen();
+    else if (i == 5)
+        touch_cal();
+    else if (i == 6)
+        opt_screen();
+    else {
+        board_set_save(&board_set, sizeof board_set, BOARD_SET_VERSION);
+        board_beep(3000u, 100u);
+        return 1;
+    }
+    return 0;
+}
+
 static void settings_screen(void)
 {
-    int sel = 0, down_was = 0;
+    int sel = 0, down_was = 0, touch_was = 0;
     uint32_t t0 = 0;
     set_draw(sel);
     for (;;) {
-        int key = pressed();
-        int down = board_key_down();
+        int tx = 0, ty = 0, now_touch, down;
+        board_idle_check();
+        while (plat_event() >= 0)       /* the game's zones, not ours */
+            ;
+        /* The physical button keeps what it had: short walks the rows, held
+           changes the value, held on the last row saves. */
+        down = board_key_down();
         if (down && !down_was)
             t0 = plat_ms();
         if (!down && down_was) {
             if (plat_ms() - t0 >= 600u) {
-                if (sel == SET_N - 1) {
-                    board_set_save(&board_set, sizeof board_set, BOARD_SET_VERSION);
-                    board_beep(3000u, 100u);
+                if (set_act(sel))
                     return;
-                }
-                set_bump(sel, 1);
             } else {
                 sel = (sel + 1) % SET_N;
                 board_beep(2600u, 20u);
@@ -1047,117 +1430,38 @@ static void settings_screen(void)
             set_draw(sel);
         }
         down_was = down;
-        if (key == BTN_POWER) {
-            board_set_save(&board_set, sizeof board_set, BOARD_SET_VERSION);
-            return;
-        }
-        if (key == BTN_HOLD)
-            sel = (sel + 1) % SET_N;
-        else if (key == BTN_VA)
-            sel = (sel + SET_N - 1) % SET_N;
-        else if (key == BTN_SAVE)
-            set_bump(sel, 1);
-        else if (key == BTN_MODE)
-            set_bump(sel, -1);
-        else if (key == BTN_LIGHT) {
-            if (sel == SET_N - 1) {
-                board_set_save(&board_set, sizeof board_set, BOARD_SET_VERSION);
-                board_beep(3000u, 100u);
-                return;
+        /* A tap on a row moves that row's value on, or opens the screen it
+           leads to. Forward only, as the physical button always was: these are
+           short rings and going round is quicker than reaching for a second
+           direction. */
+        now_touch = board_touch_xy(&tx, &ty);
+        if (now_touch && !touch_was) {
+            int hit = set_hit(tx, ty);
+            if (hit >= 0) {
+                sel = hit;
+                board_beep(3000u, 20u);
+                plat_delay_ms(70u);
+                if (set_act(hit))
+                    return;
+                set_draw(sel);
+                touch_was = 1;     /* a sub-screen ate the release */
+                continue;
             }
-            set_bump(sel, 1);
         }
-        if (key < 0)
-            plat_idle();
-        else
-            set_draw(sel);
+        touch_was = now_touch;
+        plat_idle();
     }
 }
 
 /* ---- Service screen, reached with MENU or by holding the button ---- */
-#define SRV_N 5
-
-static void service_draw(int sel)
-{
-    static const uint8_t it[SRV_N] = {T_TOUCHCAL, T_SETCLOCK, T_SENSOR,
-                                      T_SETTINGS, T_BACK};
-    int i;
-    board_vgrad(0, 26, SCR_W, SCR_UI_H - 26, 0xFFFFu, LCD_BG);
-    board_vgrad(0, 0, SCR_W, 24, BAR_HI, BAR_LO);
-    board_fill(0, 24, SCR_W, 2, 0xFFFFu);
-    ui_bar_c(5, 0xFFFFu, 2, T(T_SERVICE));
-    for (i = 0; i < SRV_N; i++) {
-        int y = 36 + i * 21;
-        board_card(16, y, SCR_W - 32, 18, 8, i == sel ? LCD_INK : LCD_BG, LCD_DIM);
-        board_text_c(y + 4, i == sel ? 0xFFFFu : LCD_INK,
-                     i == sel ? LCD_INK : LCD_BG, 5, T(it[i]));
-    }
-    ui_text_c(138, LCD_DIM, 5, T(T_H_NEXTSEL));
-    board_draw_bar();
-}
-
-static void service_screen(void)
-{
-    int sel = 0, down_was = 0;
-    uint32_t t0 = 0;
-    service_draw(sel);
-    for (;;) {
-        int key = pressed();
-        int down = board_key_down();
-        if (down && !down_was)
-            t0 = plat_ms();
-        if (!down && down_was) {
-            if (plat_ms() - t0 >= 600u) {
-                if (sel == 0)
-                    touch_cal();
-                else if (sel == 1)
-                    clock_screen();
-                else if (sel == 2)
-                    opt_screen();
-                else if (sel == 3)
-                    settings_screen();
-                else
-                    return;
-                service_draw(sel);
-            } else {
-                sel = (sel + 1) % SRV_N;
-                board_beep(2600u, 20u);
-                service_draw(sel);
-            }
-        }
-        down_was = down;
-        if (key == BTN_POWER)
-            return;
-        if (key == BTN_HOLD || key == BTN_SAVE) {
-            sel = (sel + 1) % SRV_N;
-            service_draw(sel);
-        } else if (key == BTN_VA || key == BTN_MODE) {
-            sel = (sel + SRV_N - 1) % SRV_N;
-            service_draw(sel);
-        } else if (key == BTN_LIGHT) {
-            if (sel == 0)
-                touch_cal();
-            else if (sel == 1)
-                clock_screen();
-            else if (sel == 2)
-                opt_screen();
-            else if (sel == 3)
-                settings_screen();
-            else
-                return;
-            service_draw(sel);
-        }
-        if (key < 0)
-            plat_idle();
-    }
-}
-
-/* What the selected entry does. 1 means: start Doom, and the caller returns
-   out of the menu. */
 static int activate(int sel)
 {
-    if (sel == 2)
+    if (sel == 3)
         plat_power_off();
+    if (sel == 2) {
+        settings_screen();
+        return 0;
+    }
     if (sel == 1) {
         test_screen();
         return 0;
@@ -1182,7 +1486,7 @@ void bank_splash(void)
     char line[40];
     int sel = 0;
     uint32_t key_t0 = 0, glass_t = plat_ms(), clock_t = plat_ms();
-    int key_was = 0, key_long = 0, glass_p = 0;
+    int key_was = 0, key_long = 0, glass_p = 0, touch_was = 0;
 
     rtt_printf("head %u blob %u jedec %06x\n", (unsigned)board_opt_pa6(), board_blob_ok(),
                (unsigned)board_jedec());
@@ -1219,29 +1523,28 @@ void bank_splash(void)
     menu_draw(sel);
     board_beep(3000u, 120u);
     for (;;) {
-        int key = pressed();
-        /* The board's button, meant here as the only control: short pages on,
-           holding starts. In the game it is FIRE, which is why touch_sample
-           folds it into the touch zones only there -- here the menu can time
-           how long it was down itself. */
+        int tx = 0, ty = 0, now_touch;
+        board_idle_check();        /* idle time up? then power off */
+        /* The key zones still fire behind this screen, because touch_sample
+           knows only the game's rectangles. Nothing here listens to them, so
+           they are thrown away rather than left to go stale in the ring. */
+        while (plat_event() >= 0)
+            ;
+        /* The board's button is the only control for anyone not using the
+           glass: short pages the highlight on, held it takes the entry, held
+           longer it opens service. */
         {
             int down = board_key_down();
             uint32_t held = down ? plat_ms() - key_t0 : 0;
             if (down && !key_was) {
                 key_t0 = plat_ms();
                 key_long = 0;
-            } else if (down && key_long < 2 && held >= 2500u) {
-                key_long = 2;      /* the display says what releasing will do */
-                board_beep(2000u, 40u);
-                menu_row(sel, sel, T(T_REL_SRV), BAR_HI);
             } else if (down && !key_long && held >= 600u) {
                 key_long = 1;
                 board_beep(3000u, 40u);
-                menu_row(sel, sel, T(T_REL_SEL), LCD_INK);
+                menu_msg(sel, T(T_REL_SEL));
             } else if (!down && key_was) {
-                if (key_long == 2) {
-                    service_screen();
-                } else if (key_long == 1) {
+                if (key_long == 1) {
                     if (activate(sel))
                         return;
                 } else {
@@ -1252,6 +1555,24 @@ void bank_splash(void)
             }
             key_was = down;
         }
+        /* A tap on an entry takes it. On press, not on release: the buttons
+           are a thumb wide and waiting for the lift only makes it feel slow.
+           The button lights up first so the tap is seen as well as heard. */
+        now_touch = board_touch_xy(&tx, &ty);
+        if (now_touch && !touch_was) {
+            int hit = menu_hit(tx, ty);
+            if (hit >= 0) {
+                sel = hit;
+                btn_draw(MB_X, MB_Y0 + hit * MB_DY, MB_W, MB_H,
+                         menu_item(hit), 1);
+                board_beep(3000u, 20u);
+                plat_delay_ms(70u);
+                if (activate(sel))
+                    return;
+                menu_draw(sel);
+            }
+        }
+        touch_was = now_touch;
         if (plat_ms() - clock_t >= 5000u) {
             clock_t = plat_ms();
             menu_clock();
@@ -1270,30 +1591,6 @@ void bank_splash(void)
             for (;;)
                 ;
         }
-        if (key < 0) {
-            plat_idle();
-            continue;
-        }
-        /* MENU was the only button on the start screen with no effect: the
-           service screen hung on holding the board button, which nobody
-           guesses. */
-        if (key == BTN_POWER) {
-            service_screen();
-            menu_draw(sel);
-        } else if (key == BTN_HOLD || key == BTN_SAVE) {
-            /* Down and right move down the list. This used to be the wrong
-               way round: the up arrow moved the selection down. It only shows
-               now that the list is visible -- while only the selected entry
-               was on screen, up and down could not be told apart. */
-            sel = (sel + 1) % NITEM;
-            menu_draw(sel);
-        } else if (key == BTN_VA || key == BTN_MODE) {
-            sel = (sel + NITEM - 1) % NITEM;
-            menu_draw(sel);
-        } else if (key == BTN_LIGHT) {
-            if (activate(sel))
-                return;
-            menu_draw(sel);
-        }
+        plat_idle();
     }
 }

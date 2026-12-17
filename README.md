@@ -14,22 +14,13 @@ deflated block by block, and pulled off the SPI bus while you walk. The device's
 left exactly where it is, so the case never has to come open: firmware and game data go in
 over the two test points PA9 and PA10.
 
-```
-   +-------------------------+
-   |  CLEARBLUE        12:04 |
-   |   ___________           |
-   |  |  ||  |     [======]  |
-   |   -----------           |
-   |                         |
-   |   > DOOM                |
-   |     STICK TEST          |
-   |     OFF                 |
-   |                         |
-   |      ^        (FIRE)    |
-   |   <  +  >               |
-   |      v     [ MENU ]     |
-   +-------------------------+
-```
+| | | | |
+|---|---|---|---|
+| ![Start screen](docs/img/menu.png) | ![DOOM](docs/img/doom.png) | ![Stick test](docs/img/stick-test.png) | ![Settings](docs/img/settings.png) |
+| start screen | E1M1 | strip reader | settings |
+
+Those are the device's own pixels, pulled out of the panel over SWD with
+[`src/tools/shot.py`](src/tools/shot.py) -- not mock-ups and not a camera.
 
 ## The firmware
 
@@ -39,25 +30,31 @@ Sound comes out of the device's piezo. The controls are drawn on the glass and r
 the touch panel: a D-pad with 42 px arms, a round FIRE that also triggers USE, and a MENU
 button.
 
-**The start screen** draws the test stick with its result window, the time, and a list of
-three entries: DOOM, STICK TEST and OFF. Picking DOOM shows a positive result, two blue
-lines and a red cross. The backlight dims after 30 seconds and the device goes to standby
-after an idle time you can set.
+**The start screen** draws the test stick with its result window, the time, and four
+buttons: DOOM, STICK TEST, SETTINGS and OFF. Picking DOOM shows a positive result, two
+blue lines and a red cross. The backlight goes dim for the last five seconds before
+standby, which comes after an idle time you can set.
 
-**Hold MENU** for the service screen:
+**STICK TEST** reads the strip in the head. It measures as soon as the screen opens, looks
+once a second for a stick going in and reads it by itself when one does, and says what the
+device was built to say: NOT PREGNANT, PREGNANT, or TEST INVALID when the control line is
+missing. Underneath it prints what the reader actually saw, channel by channel, so the
+verdict can be checked rather than believed.
+
+**SETTINGS** holds everything else:
 
 | Entry | What it does |
 |---|---|
-| TOUCH CALIBRATION | tap four crosses, then one check tap |
+| SLEEP | idle minutes until standby, or off |
+| BRIGHTNESS | backlight |
+| SOUND | piezo on or off |
+| LANGUAGE | German or English |
 | SET CLOCK | set the real-time clock |
+| TOUCH CALIBRATION | tap four crosses, then one check tap |
 | SENSOR | measure the optical strip reader, or calibrate it on an empty head |
-| SETTINGS | sleep timeout, backlight brightness, sound, language |
 
-**STICK TEST** shows what the strip reader sees: the raw value of each channel and whether
-a line is found.
-
-**Settings** are kept in flash and survive a firmware update. Language is German or
-English; every string exists in both.
+Settings are kept in flash and survive a firmware update. Every string exists in both
+languages.
 
 ## Numbers
 
@@ -140,14 +137,34 @@ The image is linked for 0x08003000 and the bootloader's magic goes to 0x0807FFF0
 in this repository writes below 0x08003000. That is the bootloader, its own erase command
 never clears it, and while it is intact the device can be re-flashed over three wires.
 
+## Screenshots
+
+There is no framebuffer in RAM to copy: the firmware draws straight into the panel's own
+GRAM over the FSMC. The FSMC is memory mapped, so a J-Link can read those pixels itself --
+it drives the same bus cycles the CPU would, and nothing is uploaded to the device.
+
+```
+python -I src/tools/shot.py docs/img/menu.png            # whatever is on the glass
+python -I src/tools/shot.py shot.png --scale 2           # for a README
+```
+
+The core is halted while the panel's read window is set, and resumed afterwards. Every
+image in this file was made with it, including these two:
+
+| | |
+|---|---|
+| ![DOOM title](docs/img/doom-title.png) | ![Sensor](docs/img/sensor.png) |
+| the title screen, over the touch D-pad | the strip reader's own page |
+
 ## Layout
 
 ```
 src/board/    panel, touch, dataflash, clock, backlight, menus, settings
 src/doom/     the DOOM engine and the port layer that runs it on this board
 src/data/     DOOM.DAT, the packed game data
-src/tools/    build, pack, flash, dump, and tests for the flasher
+src/tools/    build, pack, flash, dump, screenshots, and tests for the flasher
 docs/         flashing, hardware, the bootloader protocol, internals
+docs/img/     the screenshots above, straight off the device
 build/        output, not in git
 ```
 

@@ -17,15 +17,32 @@ EPOCH = datetime.datetime(2000, 1, 1)
 LEAD = 0          # measured: with no lead it lands on the second
 
 
+def is_segger(path):
+    """A JDK ships a tool called jlink too, and PATH hands it over happily.
+    The real one prints a SEGGER banner even when the arguments mean nothing
+    to it."""
+    try:
+        p = subprocess.run([path, "-NoGui", "1", "-CommandFile", os.devnull],
+                           capture_output=True, text=True, timeout=30,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "SEGGER" in (p.stdout or "") + (p.stderr or "")
+
+
 def jlink_exe():
+    seen = []
     for name in ("JLink.exe", "JLinkExe", "JLink"):
         found = shutil.which(name)
-        if found:
-            return found
+        if found and found not in seen:
+            seen.append(found)
     for cand in (r"C:\Program Files\SEGGER\JLink\JLink.exe",
                  r"C:\Program Files (x86)\SEGGER\JLink\JLink.exe",
                  "/opt/SEGGER/JLink/JLinkExe"):
-        if os.path.isfile(cand):
+        if os.path.isfile(cand) and cand not in seen:
+            seen.append(cand)
+    for cand in seen:
+        if is_segger(cand):
             return cand
     raise SystemExit("JLink not found -- install the SEGGER J-Link software")
 

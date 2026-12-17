@@ -35,19 +35,40 @@ MAGIC_ADDR = 0x0807FFF0
 MAGIC = 0x87654321
 
 
+def is_segger(path):
+    """A JDK also ships a tool called jlink, and on a case-insensitive
+    filesystem PATH hands it over happily. Ask the binary who it is: the real
+    one prints a SEGGER banner even when the arguments make no sense to it."""
+    try:
+        p = subprocess.run([path, "-NoGui", "1", "-CommandFile", os.devnull],
+                           capture_output=True, text=True, timeout=30,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "SEGGER" in (p.stdout or "") + (p.stderr or "")
+
+
 def jlink_exe():
     """JLink.exe on Windows, JLinkExe elsewhere. PATH first, then the usual
     install folders."""
+    seen = []
     for name in ("JLink.exe", "JLinkExe", "JLink"):
         found = shutil.which(name)
-        if found:
-            return found
+        if found and found not in seen:
+            seen.append(found)
     for cand in (r"C:\Program Files\SEGGER\JLink\JLink.exe",
                  r"C:\Program Files (x86)\SEGGER\JLink\JLink.exe",
                  "/opt/SEGGER/JLink/JLinkExe",
                  "/usr/bin/JLinkExe"):
-        if os.path.isfile(cand):
+        if os.path.isfile(cand) and cand not in seen:
+            seen.append(cand)
+    for cand in seen:
+        if is_segger(cand):
             return cand
+    if seen:
+        raise SystemExit("found %s, but that is not SEGGER's JLink -- a JDK "
+                         "ships a jlink too. Give the real one on PATH or "
+                         "install the J-Link software." % seen[0])
     raise SystemExit("JLink not found -- install the SEGGER J-Link software "
                      "or put JLink.exe on PATH")
 
@@ -73,6 +94,20 @@ def jlink(lines):
     return subprocess.run([jlink_exe(), "-NoGui", "1", "-ExitOnError", "0",
                            "-CommandFile", SCRIPT],
                           capture_output=True, text=True).stdout
+
+
+def failures(out):
+    """Real problem reports out of J-Link's chatter. It announces itself with
+    "J-Link Commander will now exit on Error", which is a setting and not a
+    complaint -- matching that line called every good flash a failure."""
+    bad = []
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("J-Link Commander will now exit"):
+            continue
+        if "rror" in line or "Failed" in line or "Timeout" in line:
+            bad.append(line)
+    return bad
 
 
 def have_boot():
@@ -108,9 +143,12 @@ def main():
     if "--no-run" not in sys.argv:
         cmds += ["r", "g"]
     out = jlink(cmds)
-    bad = [l for l in out.splitlines() if "rror" in l or "Failed" in l]
+    bad = failures(out)
     for l in bad:
-        print(l.strip())
+        print(l)
+    if not bad and "O.K." not in out:
+        bad = ["J-Link never reported a finished download"]
+        print(bad[0])
     print("written" if not bad else "FAILED")
     return 1 if bad else 0
 

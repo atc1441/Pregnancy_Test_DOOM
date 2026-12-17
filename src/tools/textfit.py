@@ -5,6 +5,14 @@ about the width. This reads the advances out of the generated
 src/board/font_ui.c and measures every row of the language table in shell.c.
 
   python -I src/tools/textfit.py [limit]
+  python -I src/tools/textfit.py --map
+
+--map prints which string each T_ id actually resolves to. The
+_Static_assert in shell.c only counts the rows, so removing an id and the
+wrong row leaves the counts equal and shifts every id after it -- that
+happened once and the sleep row went out reading "KURZ WEITER LANG AENDERN"
+as its unit. The count is checked on every run; --map is how the pairing
+gets eyeballed.
 
 The limit is the narrowest area a row could stand in: 188 px is a row of the
 start screen, 208 a card, 240 the full width. Default 236, so full width with
@@ -27,12 +35,28 @@ def face(name):
     return adv
 
 
+def ids_of(s):
+    """The T_ names in order, straight out of the enum."""
+    body = s.split("enum {", 1)[1].split("    T_N\n};", 1)[0]
+    return [t.strip() for t in body.replace("\n", " ").split(",") if t.strip()]
+
+
 def main():
-    lim = int(sys.argv[1]) if len(sys.argv) > 1 else 236
+    show_map = "--map" in sys.argv
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    lim = int(args[0]) if args else 236
     small, big = face("font_ui_small"), face("font_ui_big")
     s = io.open(os.path.join(PROJ, "src", "board", "shell.c"), encoding="utf-8").read()
     tab = s.split("static const char *const txt[][2] = {")[1].split("\n};")[0]
     rows = re.findall(r'\{"((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)"\}', tab)
+    ids = ids_of(s)
+    if len(ids) != len(rows):
+        print("%d ids in the enum, %d rows in the table" % (len(ids), len(rows)))
+        sys.exit(1)
+    if show_map:
+        for name, (de, en) in zip(ids, rows):
+            print("%-16s %-32s %s" % (name, de, en))
+        sys.exit(0)
     bad = 0
     print("%-32s %5s %5s" % ("text", "small", "big"))
     for de, en in rows:

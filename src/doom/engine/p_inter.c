@@ -40,6 +40,7 @@
 #include "s_sound.h"
 
 #include "p_inter.h"
+#include "i_input.h"
 
 #include "things.h"
 
@@ -648,7 +649,11 @@ P_KillMobj
     {
 	// count for intermission
 	if (target->flags & MF_COUNTKILL)
-	    sp->killcount++;	
+	{
+	    sp->killcount++;
+	    // and, if the test stick fired the shot, answer with a result
+	    II_StickKill(sp);
+	}
 
 	if (tp)
 	    sp->frags[0]++;

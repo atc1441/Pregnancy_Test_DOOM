@@ -348,7 +348,7 @@ void nor_view_report(unsigned frame_ms, unsigned span_ms)
                (unsigned)cnt_ram, (unsigned)cnt_flash, (unsigned)cnt_spi,
                (unsigned)(cyc_flash / div), (unsigned)(cyc_spi / div),
                (unsigned)(cyc_store / div), occ);
-    rtt_printf("    span %u ms nor %u | roh %u ms/%u/%u B | entpacken %u ms/%u (lesen %u inf %u) | fcache %u ms/%u | look %u\n",
+    rtt_printf("    span %u ms nor %u | raw %u ms/%u/%u B | inflate %u ms/%u (read %u inf %u) | fcache %u ms/%u | look %u\n",
                span_ms, (unsigned)(cyc_nor / div),
                (unsigned)(cyc_raw / div), (unsigned)cnt_raw, (unsigned)byt_rd,
                (unsigned)(cyc_spi / div), (unsigned)cnt_spi,

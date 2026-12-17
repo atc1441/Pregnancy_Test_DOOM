@@ -41,13 +41,24 @@ Solomon **SSD1289**, 240x320, RGB565, on the FSMC.
 | Timing | BCR1 0x5011, measured BTR 0x00000201. Faster settings left the glass blank |
 | Reset | PD6 |
 | Panel registers | the stock firmware's list, kept as it is. R01h = 0x72EF, R11h = 0x6838, gamma R30..R3B unchanged |
-| Reported ID | 0x9919 |
+| Reported ID | 0x9919 on one device, 0x1313 on another. Read R00 twice: the first read is a dummy |
 
 A word store to 0x60020000 pushes two pixels: the FSMC splits it into two halfword
 accesses and both carry bit 16. That is the fast path for filling.
 
 The panel is portrait, 240 wide and 320 tall, and the firmware uses it that way: the game
 view sits in the upper part, the controls below it from y = 150 down.
+
+**GRAM reads back.** Set a window (R44 both ends of the fast axis, R45/R46 the slow one,
+R4F/R4E the corner the counter starts from), send command 0x22, throw the first read away
+and every read after that hands over one pixel and steps on. The fast axis is mirrored
+against screen x, so the stream is row by row from the top and right to left inside a row;
+`src/board/lcd.c` has how that was measured.
+
+Because the FSMC is memory mapped, a debug probe can do all of this itself without any
+code on the device -- it drives the same bus cycles the CPU would. That is all
+`src/tools/shot.py` is: it halts the core, sets the window, reads 240x320 pixels and
+writes a PNG. The firmware never finds out.
 
 ## Touch
 
