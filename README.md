@@ -14,6 +14,13 @@ deflated block by block, and pulled off the SPI bus while you walk. The device's
 left exactly where it is, so the case never has to come open: firmware and game data go in
 over the two test points PA9 and PA10.
 
+
+Here is a YouTube video that shows the general function
+https://youtu.be/s5oWpTba09I
+
+[![YoutubeVideo](https://img.youtube.com/vi/s5oWpTba09I/0.jpg)](https://www.youtube.com/watch?v=s5oWpTba09I)
+
+
 | | | |
 |---|---|---|
 | ![Start screen](docs/img/menu.png) | ![DOOM](docs/img/doom.png) | ![Settings](docs/img/settings.png) |
